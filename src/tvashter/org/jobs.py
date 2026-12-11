@@ -180,7 +180,11 @@ def run_job_step(project_root: Path, job_id: str) -> dict[str, Any]:
         if mode in ("co_pilot", "milestone_gates") and "concept" not in job["approved_stages"]:
             job["status"] = "awaiting_approval"
             _log(job, "concept", "Paused at Milestone Gate: awaiting Admin/Human approval for 'concept'.")
-            return _save_job(project_root, job)
+            saved = _save_job(project_root, job)
+            from .concurrency import dispatch_webhook_event
+
+            dispatch_webhook_event("job.awaiting_approval", {"project": project_root.name, "job_id": saved["id"], "stage": "concept", "goal": saved["goal"]})
+            return saved
         job["stage"] = "fit_verified"
         _save_job(project_root, job)
         return run_job_step(project_root, job_id)
@@ -230,18 +234,26 @@ def run_job_step(project_root: Path, job_id: str) -> dict[str, Any]:
         if not all_ok:
             job["status"] = "failed"
             _log(job, "fit_verified", f"Stopped after {job['retries']}/{MAX_AUTOFIX_RETRIES} retries: engineering check still failing.")
-            return _save_job(project_root, job)
+            saved = _save_job(project_root, job)
+            from .concurrency import dispatch_webhook_event
+
+            dispatch_webhook_event("job.failed", {"project": project_root.name, "job_id": saved["id"], "stage": "fit_verified", "goal": saved["goal"]})
+            return saved
 
         if mode in ("co_pilot", "milestone_gates") and "fit_verified" not in job["approved_stages"]:
             job["status"] = "awaiting_approval"
             _log(job, "fit_verified", "Paused at Milestone Gate: awaiting Admin/Human approval for 'fit_verified'.")
-            return _save_job(project_root, job)
+            saved = _save_job(project_root, job)
+            from .concurrency import dispatch_webhook_event
+
+            dispatch_webhook_event("job.awaiting_approval", {"project": project_root.name, "job_id": saved["id"], "stage": "fit_verified", "goal": saved["goal"]})
+            return saved
 
         job["stage"] = "export_ready"
         _save_job(project_root, job)
         return run_job_step(project_root, job_id)
 
-    # Final stage: export_ready (BOM, Firmware, Studio Hero Render, STEP/STL/GLB)
+    # Final stage: export_ready (BOM, Firmware, Studio Hero Render, STEP/STL/GLB/3MF)
     assembly = build_assembly(project_root)
     exports = export_assembly(assembly, project_root)
     bom = generate_bom(assembly, project_root)
@@ -256,7 +268,11 @@ def run_job_step(project_root: Path, job_id: str) -> dict[str, Any]:
     }
     job["status"] = "completed"
     _log(job, "export_ready", f"Completed full manufacturing pack (BOM Q1=${bom['tiers']['qty_1_unit_usd']}, Q100=${bom['tiers']['qty_100_unit_usd']}).")
-    return _save_job(project_root, job)
+    saved = _save_job(project_root, job)
+    from .concurrency import dispatch_webhook_event
+
+    dispatch_webhook_event("job.completed", {"project": project_root.name, "job_id": saved["id"], "stage": "export_ready", "goal": saved["goal"], "bom_q1_usd": bom["tiers"]["qty_1_unit_usd"]})
+    return saved
 
 
 def approve_milestone(project_root: Path, job_id: str, approver: str = "admin") -> dict[str, Any]:

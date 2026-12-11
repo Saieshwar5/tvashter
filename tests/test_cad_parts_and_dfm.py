@@ -53,7 +53,7 @@ def test_all_five_domain_templates_build_pass_ci_and_export_step_glb_stl(tmp_pat
         step_text = (proj / exports["step"]).read_text(encoding="utf-8")
         assert step_text.startswith("ISO-10303-21;")
         assert "AUTOMOTIVE_DESIGN" in step_text
-        assert "FACETED_BREP" in step_text
+        assert ("MANIFOLD_SOLID_BREP" in step_text or "FACETED_BREP" in step_text)
         assert "END-ISO-10303-21;" in step_text
 
 

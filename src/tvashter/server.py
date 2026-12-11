@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import re
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import __version__
@@ -168,7 +169,7 @@ def _slugify(name: str) -> str:
     return slug or "tvashter-project"
 
 
-def create_app(project_root: Path) -> FastAPI:
+def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> FastAPI:
     """Build the FastAPI local Studio daemon for a given Tvashter product directory."""
     initial_root = project_root.resolve()
     state: dict[str, Path] = {"active_root": initial_root, "projects_base": initial_root.parent}
@@ -185,10 +186,25 @@ def create_app(project_root: Path) -> FastAPI:
             template=str(proj.get("template", "smart-enclosure")),
         )
 
-    app = FastAPI(title="Tvashter Studio Daemon", version=__version__)
+    from .watcher import WorkspaceWatcher
 
     def _root() -> Path:
         return state["active_root"]
+
+    watcher = WorkspaceWatcher(
+        get_root=_root,
+        on_change=lambda files: hub.notify("fs_changed", {"files": files, "project_root": str(_root())}),
+    )
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        watcher.start()
+        try:
+            yield
+        finally:
+            await watcher.stop()
+
+    app = FastAPI(title="Tvashter Studio Daemon", version=__version__, lifespan=_lifespan)
 
     def _full_snapshot(do_render: bool = True) -> dict[str, Any]:
         root = _root()
@@ -209,6 +225,8 @@ def create_app(project_root: Path) -> FastAPI:
             else []
         )
 
+        from .engine.emboss import list_emboss_features
+
         return {
             "version": __version__,
             "project_root": str(root),
@@ -228,6 +246,7 @@ def create_app(project_root: Path) -> FastAPI:
             "appearance": load_studio_config()["appearance"],
             "rules": get_design_rules(root),
             "material_swatches": MATERIAL_SWATCHES,
+            "emboss_features": list_emboss_features(root),
             "imported_files": imported_files,
             "variants": list_variant_worktrees(root),
             "agent_configs": {
@@ -240,6 +259,13 @@ def create_app(project_root: Path) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     def serve_ui() -> HTMLResponse:
         return HTMLResponse(web_html.read_text(encoding="utf-8"))
+
+    @app.get("/static/tvashter-webgl.js")
+    def serve_webgl_vendor() -> FileResponse:
+        js_path = Path(__file__).resolve().parent / "web" / "vendor" / "tvashter-webgl.js"
+        if not js_path.exists():
+            raise HTTPException(status_code=404, detail="WebGL vendor module not found")
+        return FileResponse(js_path, media_type="application/javascript")
 
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket) -> None:
@@ -321,6 +347,66 @@ def create_app(project_root: Path) -> FastAPI:
         hub.notify("chat", {"snapshot_id": turn["snapshot"]["id"]})
         return {"turn": turn, "state": snap}
 
+    @app.post("/api/chat/stream")
+    def api_send_chat_stream(req: ChatSendRequest) -> StreamingResponse:
+        if not req.message.strip():
+            raise HTTPException(status_code=400, detail="Message cannot be empty.")
+        from .agents.cofounder import stream_chat_turn
+
+        def _gen():
+            for ev in stream_chat_turn(
+                _root(),
+                message=req.message.strip(),
+                provider_id=req.provider,
+                effort=req.effort,
+                attachments=req.attachments,
+                use_live_cli=req.use_live_cli,
+            ):
+                if ev["type"] == "done":
+                    state_snap = _full_snapshot(do_render=False)
+                    hub.notify("chat", {"snapshot_id": ev["turn"]["snapshot"]["id"]})
+                    ev = {"type": "done", "turn": ev["turn"], "state": state_snap}
+                yield f"data: {json.dumps(ev)}\n\n"
+
+        return StreamingResponse(_gen(), media_type="text/event-stream")
+
+    @app.post("/api/concepts/explore")
+    def api_concepts_explore(payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.concepts import explore_concept_directions
+
+        brief = str(payload.get("brief", "")).strip() or "Smart connected physical device"
+        res = explore_concept_directions(_root(), brief)
+        return {"concepts": res, "state": _full_snapshot(do_render=False)}
+
+    @app.post("/api/concepts/select")
+    def api_concepts_select(payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.concepts import apply_concept_direction
+
+        res = apply_concept_direction(
+            _root(),
+            direction_id=str(payload.get("direction_id", "custom")),
+            template=str(payload.get("template", "smart-enclosure")),
+            updates=dict(payload.get("updates") or {}),
+            title=str(payload.get("title", "")),
+        )
+        snap = _full_snapshot(do_render=False)
+        hub.notify("concept_selected", {"direction_id": res["direction_id"]})
+        return {"applied": res, "state": snap}
+
+    @app.post("/api/locks/tradeoff")
+    def api_locks_tradeoff(payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.concepts import apply_lock_tradeoff_choice
+
+        res = apply_lock_tradeoff_choice(
+            _root(),
+            choice_id=str(payload.get("choice_id", "keep_locked_compact")),
+            locked_keys=list(payload.get("locked_keys") or []),
+            updates=dict(payload.get("updates") or {}),
+        )
+        snap = _full_snapshot(do_render=False)
+        hub.notify("lock_tradeoff", {"choice_id": payload.get("choice_id")})
+        return {"result": res, "state": snap}
+
     @app.get("/api/snapshots")
     def api_list_snapshots() -> dict[str, Any]:
         return {"snapshots": list_snapshots(_root())}
@@ -392,6 +478,47 @@ def create_app(project_root: Path) -> FastAPI:
         snap = _full_snapshot(do_render=True)
         hub.notify("material_updated", {"part_id": req.part_id, "swatch": swatch_key})
         return snap
+
+    @app.get("/api/parts/emboss")
+    def api_list_emboss() -> dict[str, Any]:
+        from .engine.emboss import list_emboss_features
+
+        return {"features": list_emboss_features(_root())}
+
+    @app.post("/api/parts/emboss")
+    def api_add_emboss(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.emboss import add_emboss_feature
+
+        try:
+            feat = add_emboss_feature(
+                _root(),
+                part_id=str(payload["part_id"]),
+                face=str(payload.get("face", "top")),
+                text=str(payload.get("text", "")),
+                svg_content=str(payload.get("svg_content", "")),
+                depth_mm=float(payload.get("depth_mm", 0.8)),
+                height_mm=float(payload.get("height_mm", 6.0)),
+                stroke_width_mm=float(payload.get("stroke_width_mm", 0.9)),
+                offset_u_mm=float(payload.get("offset_u_mm", 0.0)),
+                offset_v_mm=float(payload.get("offset_v_mm", 0.0)),
+                color_hex=payload.get("color_hex"),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        snap = _full_snapshot(do_render=True)
+        hub.notify("emboss_added", {"feature_id": feat["id"], "part_id": feat["part_id"]})
+        return {"feature": feat, "state": snap}
+
+    @app.delete("/api/parts/emboss/{feature_id}")
+    def api_delete_emboss(feature_id: str) -> dict[str, Any]:
+        from .engine.emboss import remove_emboss_feature
+
+        removed = remove_emboss_feature(_root(), feature_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"Emboss feature not found: {feature_id}")
+        snap = _full_snapshot(do_render=True)
+        hub.notify("emboss_removed", {"feature_id": feature_id})
+        return {"removed": True, "state": snap}
 
     # ---------------- 6 Visual Guidance Tools (Pins / Sketches / Areas / Ghost Moves) ----------------
     @app.get("/api/pins")
@@ -474,13 +601,27 @@ def create_app(project_root: Path) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"providers": list_providers(project_root=_root())}
 
+    @app.post("/api/providers/{provider_id}/setup")
+    def api_provider_setup(provider_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.runner import run_provider_setup_action
+
+        action = str(payload.get("action", "status"))
+        dry_run = bool(payload.get("dry_run", False))
+        try:
+            res = run_provider_setup_action(provider_id, action=action, project_root=_root(), dry_run=dry_run)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"setup": res, "providers": list_providers(project_root=_root())}
+
     @app.get("/api/providers/handoff")
     def api_provider_handoff(from_provider: str = "claude", to_provider: str = "codex") -> dict[str, Any]:
         return {"brief": build_handoff_brief(_root(), from_provider, to_provider, recent_messages=load_chat(_root()))}
 
     @app.post("/api/audit")
     def api_audit(req: AuditRequest) -> dict[str, Any]:
-        result = run_second_opinion_audit(_root(), reviewer_provider=req.reviewer_provider)
+        from .agents.runner import run_live_second_opinion
+
+        result = run_live_second_opinion(_root(), reviewer_provider=req.reviewer_provider, use_live_cli=False)
         findings_text = "\n".join(
             f"- [{f['severity'].upper()}] {f['area']}: {f['message']}" for f in result["findings"]
         )
@@ -637,6 +778,21 @@ def create_app(project_root: Path) -> FastAPI:
         hub.notify("firmware_generated", {"pin_map": res["pin_map_h"]})
         return res
 
+    @app.post("/api/ecad/autoroute")
+    def api_ecad_autoroute(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .ecad import autoroute_project_pcb
+
+        grid_mm = float((payload or {}).get("grid_mm", 0.5))
+        res = autoroute_project_pcb(_root(), grid_mm=grid_mm)
+        hub.notify("pcb_autorouted", {"segments": res["segment_count"], "vias": res["via_count"]})
+        return res
+
+    @app.get("/api/ecad/cosim")
+    def api_ecad_cosim() -> dict[str, Any]:
+        from .ecad import run_pcb_mechanical_cosim
+
+        return run_pcb_mechanical_cosim(_root())
+
     # ---------------- Physics Sim, Costed Multi-Tier BOM, Caliper Calibration & Studio Renders ----------------
     @app.get("/api/sim/run")
     def api_sim_run(load_n: float = 25.0, drop_height_m: float = 1.2, ambient_c: float = 25.0) -> dict[str, Any]:
@@ -661,6 +817,16 @@ def create_app(project_root: Path) -> FastAPI:
         root = _root()
         assembly = build_assembly(root)
         return generate_bom(assembly, root, fab_preset=preset)
+
+    @app.get("/api/suppliers/quote")
+    def api_supplier_quote(preset: str = "JLCPCB_MJF", live: bool = True) -> dict[str, Any]:
+        from .bom import generate_bom
+        from .suppliers import quote_bom_suppliers
+
+        root = _root()
+        assembly = build_assembly(root)
+        bom = generate_bom(assembly, root, fab_preset=preset)
+        return quote_bom_suppliers(bom, use_live_api=live)
 
     @app.post("/api/calibrate")
     def api_calibrate(payload: dict[str, Any]) -> dict[str, Any]:
@@ -724,6 +890,18 @@ def create_app(project_root: Path) -> FastAPI:
             path = root / ".tvashter" / "build" / "enclosure.stl"
             media = "model/stl"
             filename = "enclosure.stl"
+        elif fmt == "3mf":
+            path = root / ".tvashter" / "build" / "assembly.3mf"
+            media = "model/3mf"
+            filename = "assembly.3mf"
+        elif fmt == "gcode":
+            path = root / ".tvashter" / "build" / "enclosure.gcode"
+            media = "text/plain"
+            filename = "enclosure.gcode"
+            if not path.exists():
+                from .engine.slicer import slice_assembly
+
+                slice_assembly(build_assembly(root), root)
         elif fmt == "step":
             path = root / ".tvashter" / "build" / "assembly.step"
             media = "application/step"
@@ -734,6 +912,50 @@ def create_app(project_root: Path) -> FastAPI:
             assembly = build_assembly(root)
             export_assembly(assembly, root)
         return FileResponse(path, media_type=media, filename=filename)
+
+    @app.post("/api/slice")
+    def api_slice(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .engine.slicer import slice_assembly
+
+        body = payload or {}
+        root = _root()
+        assembly = build_assembly(root)
+        res = slice_assembly(
+            assembly,
+            root,
+            layer_height_mm=float(body.get("layer_height_mm", 0.2)),
+            infill_pct=int(body.get("infill_pct", 20)),
+            nozzle_mm=float(body.get("nozzle_mm", 0.4)),
+            wall_loops=int(body.get("wall_loops", 3)),
+            material=str(body.get("material", "PETG")),
+            use_native_cli=bool(body.get("use_native_cli", True)),
+        )
+        hub.notify("sliced", {"minutes": res["estimated_print_minutes"], "grams": res["filament_grams"]})
+        return res
+
+    @app.get("/api/brep/features")
+    def api_list_brep_features() -> dict[str, Any]:
+        from .engine.brep import list_brep_features
+
+        return {"features": list_brep_features(_root())}
+
+    @app.post("/api/brep/features")
+    def api_add_brep_feature(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.brep import add_brep_feature
+
+        try:
+            feat = add_brep_feature(
+                _root(),
+                kind=str(payload["kind"]),
+                part_id=str(payload.get("part_id", "enclosure_base")),
+                params=dict(payload.get("params") or {}),
+                label=str(payload.get("label", "")),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        snap = _full_snapshot(do_render=True)
+        hub.notify("brep_feature_added", {"feature_id": feat["id"], "kind": feat["kind"]})
+        return {"feature": feat, "state": snap}
 
     # ---------------- AI Organization API (Scoped Tokens, Jobs, Composable Delivery & Audit) ----------------
     @app.get("/api/org/tokens")
@@ -820,6 +1042,96 @@ def create_app(project_root: Path) -> FastAPI:
 
         return {"events": read_audit_log(limit=limit)}
 
+    @app.get("/api/org/webhooks")
+    def api_org_list_webhooks() -> dict[str, Any]:
+        from .org import list_webhooks
+
+        return {"webhooks": [{k: v for k, v in h.items() if k != "secret"} for h in list_webhooks()]}
+
+    @app.post("/api/org/webhooks")
+    def api_org_register_webhook(payload: dict[str, Any]) -> dict[str, Any]:
+        from .org import register_webhook
+
+        try:
+            return register_webhook(
+                url=str(payload["url"]),
+                events=payload.get("events"),
+                secret=str(payload.get("secret", "")),
+                label=str(payload.get("label", "")),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/org/webhooks/{webhook_id}")
+    def api_org_delete_webhook(webhook_id: str) -> dict[str, Any]:
+        from .org import delete_webhook
+
+        if not delete_webhook(webhook_id):
+            raise HTTPException(status_code=404, detail="Webhook not found")
+        return {"deleted": True, "webhook_id": webhook_id}
+
+    @app.get("/api/sim/industrial")
+    def api_sim_industrial(
+        load_n: float = 25.0,
+        power_w: float = 1.8,
+        ambient_c: float = 25.0,
+        airflow_m_s: float = 0.15,
+        payload_g: float = 150.0,
+    ) -> dict[str, Any]:
+        from .sim import run_industrial_sim_suite
+
+        root = _root()
+        assembly = build_assembly(root)
+        return run_industrial_sim_suite(
+            assembly,
+            root,
+            load_n=load_n,
+            power_w=power_w,
+            ambient_c=ambient_c,
+            airflow_m_s=airflow_m_s,
+            payload_g=payload_g,
+        )
+
+    @app.get("/api/sim/benchmarks")
+    def api_sim_benchmarks() -> dict[str, Any]:
+        from .sim import run_all_benchmarks
+
+        return run_all_benchmarks()
+
+    @app.get("/api/sim/fields")
+    def api_sim_fields(kind: str = "fea", run_if_missing: bool = True) -> dict[str, Any]:
+        from .sim import run_calculix_volumetric_fea, run_elmer_cfd_thermal
+
+        root = _root()
+        sim_dir = root / ".tvashter" / "sim"
+        target = sim_dir / ("thermal_field.json" if kind == "thermal" else "fea_field.json")
+        if not target.exists() and run_if_missing:
+            asm = build_assembly(root)
+            if kind == "thermal":
+                run_elmer_cfd_thermal(asm, root)
+            else:
+                run_calculix_volumetric_fea(asm, root)
+        if not target.exists():
+            return {"kind": kind, "nodes": []}
+        return {"kind": kind, **json.loads(target.read_text(encoding="utf-8"))}
+
+    @app.get("/api/voice/status")
+    def api_voice_status() -> dict[str, Any]:
+        from .voice import detect_whisper
+
+        return detect_whisper()
+
+    @app.post("/api/voice/transcribe")
+    async def api_voice_transcribe(file: UploadFile = File(...)) -> dict[str, Any]:
+        from .voice import transcribe_audio_file
+
+        root = _root()
+        tmp_dir = root / ".tvashter" / "voice"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        dest = tmp_dir / Path(file.filename or "clip.wav").name
+        dest.write_bytes(await file.read())
+        return transcribe_audio_file(dest)
+
     from .org import mount_http_mcp
 
     mount_http_mcp(
@@ -827,6 +1139,7 @@ def create_app(project_root: Path) -> FastAPI:
         get_active_root=_root,
         set_active_root=lambda p: state.__setitem__("active_root", p),
         projects_base=state["projects_base"],
+        rate_limit_per_min=mcp_rate_limit,
     )
 
     return app

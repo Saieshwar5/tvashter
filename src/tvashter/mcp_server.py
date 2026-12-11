@@ -212,6 +212,103 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": "Generate Blender 4.x studio showcase script and high-resolution 1280x720 studio_hero.png product render.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "tvashter_emboss",
+        "description": "Add a 3D raised emboss (+depth_mm) or engraved deboss (-depth_mm) text label or SVG logo onto any face (top, bottom, front, back, left, right) of a named part and rebuild .glb/.stl/.step.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "part_id": {"type": "string", "description": "Target part_id (e.g. enclosure_lid, lamp_base)"},
+                "face": {"type": "string", "enum": ["top", "bottom", "front", "back", "left", "right"], "default": "top"},
+                "text": {"type": "string", "default": "", "description": "Text string to emboss/deboss"},
+                "svg_content": {"type": "string", "default": "", "description": "Optional raw SVG XML string to emboss/deboss"},
+                "depth_mm": {"type": "number", "default": 0.8, "description": "Positive for raised emboss, negative for engraved deboss"},
+                "height_mm": {"type": "number", "default": 6.0},
+            },
+            "required": ["part_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_export_3mf",
+        "description": "Export the full multi-part, multi-color assembly in OPC-compliant .3mf format for OrcaSlicer, Bambu Studio, and PrusaSlicer.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_slice",
+        "description": "Slice printable parts via native OrcaSlicer/PrusaSlicer CLI or deterministic layer-by-layer slicer to produce G-code, exact layer count, filament grams, and print duration.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layer_height_mm": {"type": "number", "default": 0.2},
+                "infill_pct": {"type": "integer", "default": 20},
+                "material": {"type": "string", "default": "PETG"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_brep_feature",
+        "description": "Add a parametric B-Rep mechanical feature (screw_boss with heat-set insert pocket, vent_grille, snap_clip, cutout, or fillet) to a part and rebuild STEP/3MF/GLB.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["screw_boss", "vent_grille", "snap_clip", "cutout", "fillet"]},
+                "part_id": {"type": "string", "default": "enclosure_base"},
+                "params": {"type": "object", "default": {}},
+                "label": {"type": "string", "default": ""},
+            },
+            "required": ["kind"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_ecad_autoroute",
+        "description": "Run 2-layer Manhattan/A* copper PCB autorouting on F.Cu and B.Cu with automatic vias, mounting-hole keepouts, and B.Cu GND copper pour.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "grid_mm": {"type": "number", "default": 0.5},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_ecad_cosim",
+        "description": "Run 3D populated PCB <-> mechanical enclosure clearance and interference co-simulation and export elec/kicad/pcb_populated.step.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_supplier_quote",
+        "description": "Query live InvenTree warehouse (when configured) or distributor pricing catalog for stock quantities, lead times, and Qty 1/10/100/1000 reel breaks across the full BOM.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fab_preset": {"type": "string", "default": "JLCPCB_MJF"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_simulate_industrial",
+        "description": "Run industrial solver deck generators & numerical models: Gmsh+CalculiX 3D volumetric FEA (.geo/.inp), Elmer CFD coupled thermal/airflow (.sif), MuJoCo MJCF robotics/drone dynamics (.xml), and Blender HDRI 360-degree turntable script.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "load_n": {"type": "number", "default": 25.0},
+                "power_w": {"type": "number", "default": 1.8},
+                "ambient_c": {"type": "number", "default": 25.0},
+                "airflow_m_s": {"type": "number", "default": 0.15},
+                "payload_g": {"type": "number", "default": 150.0},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_run_benchmarks",
+        "description": "Execute classical analytical physics benchmarks (CalculiX C3D20R cantilever beam FEA, SciPy 3D FVM thermal energy conservation, MuJoCo static pendulum torque) to prove solver numerical accuracy.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 
@@ -395,6 +492,108 @@ class TvashterMCPHandler:
             assembly = build_assembly(self.project_root)
             export_assembly(assembly, self.project_root)
             return render_studio_showcase(assembly, self.project_root)
+
+        if name == "tvashter_emboss":
+            from .engine.emboss import add_emboss_feature
+
+            feat = add_emboss_feature(
+                self.project_root,
+                part_id=str(args["part_id"]),
+                face=str(args.get("face", "top")),
+                text=str(args.get("text", "")),
+                svg_content=str(args.get("svg_content", "")),
+                depth_mm=float(args.get("depth_mm", 0.8)),
+                height_mm=float(args.get("height_mm", 6.0)),
+            )
+            assembly = build_assembly(self.project_root)
+            exports = export_assembly(assembly, self.project_root)
+            report = verify_assembly(assembly, self.project_root)
+            return {
+                "feature": feat,
+                "exports": exports,
+                "passed": report.passed,
+                "part_count": len(assembly.parts),
+            }
+
+        if name == "tvashter_export_3mf":
+            from .engine.brep import write_3mf
+
+            assembly = build_assembly(self.project_root)
+            out = write_3mf(assembly, self.project_root / ".tvashter" / "build" / "assembly.3mf")
+            return {
+                "threemf_path": str(out.relative_to(self.project_root)),
+                "absolute_path": str(out.resolve()),
+                "bytes": out.stat().st_size,
+            }
+
+        if name == "tvashter_slice":
+            from .engine.slicer import slice_assembly
+
+            assembly = build_assembly(self.project_root)
+            return slice_assembly(
+                assembly,
+                self.project_root,
+                layer_height_mm=float(args.get("layer_height_mm", 0.2)),
+                infill_pct=int(args.get("infill_pct", 20)),
+                material=str(args.get("material", "PETG")),
+            )
+
+        if name == "tvashter_brep_feature":
+            from .engine.brep import add_brep_feature
+
+            feat = add_brep_feature(
+                self.project_root,
+                kind=str(args["kind"]),
+                part_id=str(args.get("part_id", "enclosure_base")),
+                params=dict(args.get("params") or {}),
+                label=str(args.get("label", "")),
+            )
+            assembly = build_assembly(self.project_root)
+            exports = export_assembly(assembly, self.project_root)
+            report = verify_assembly(assembly, self.project_root)
+            return {
+                "feature": feat,
+                "exports": exports,
+                "passed": report.passed,
+                "part_count": len(assembly.parts),
+            }
+
+        if name == "tvashter_ecad_autoroute":
+            from .ecad import autoroute_project_pcb
+
+            return autoroute_project_pcb(self.project_root, grid_mm=float(args.get("grid_mm", 0.5)))
+
+        if name == "tvashter_ecad_cosim":
+            from .ecad import run_pcb_mechanical_cosim
+
+            return run_pcb_mechanical_cosim(self.project_root)
+
+        if name == "tvashter_supplier_quote":
+            from .bom import generate_bom
+            from .suppliers import quote_bom_suppliers
+
+            assembly = build_assembly(self.project_root)
+            bom = generate_bom(assembly, self.project_root, fab_preset=str(args.get("fab_preset", "JLCPCB_MJF")))
+            return quote_bom_suppliers(bom, use_live_api=True)
+
+        if name == "tvashter_simulate_industrial":
+            from .sim import run_industrial_sim_suite
+
+            assembly = build_assembly(self.project_root)
+            return run_industrial_sim_suite(
+                assembly,
+                self.project_root,
+                load_n=float(args.get("load_n", 25.0)),
+                power_w=float(args.get("power_w", 1.8)),
+                ambient_c=float(args.get("ambient_c", 25.0)),
+                airflow_m_s=float(args.get("airflow_m_s", 0.15)),
+                payload_g=float(args.get("payload_g", 150.0)),
+            )
+
+        if name == "tvashter_run_benchmarks":
+            from .sim import run_all_benchmarks
+
+            return run_all_benchmarks()
 
         raise KeyError(f"Unknown tool: {name}")
 

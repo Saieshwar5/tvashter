@@ -22,6 +22,8 @@ from ..sim import render_studio_showcase, run_kinematics_sim, run_structural_sim
 DELIVERY_CATEGORIES = (
     "step",
     "stl",
+    "3mf",
+    "gcode",
     "glb",
     "gerbers",
     "kicad",
@@ -56,7 +58,7 @@ def _generate_assembly_guide(project_root: Path, assembly, bom: dict[str, Any], 
         *(wiring if wiring else ["- Mechanical-only assembly."]),
         "",
         "## 3. Verification Sign-Off",
-        "- Built and verified automatically by Tvashter v1.0 Engine.",
+        "- Built and verified automatically by Tvashter v1.3 Engine.",
         "",
     ]
     return "\n".join(lines)
@@ -95,6 +97,14 @@ def deliver_artifacts(
         files_to_pack["cad/assembly.step"] = project_root / exports["step"]
     if "stl" in selected:
         files_to_pack["cad/enclosure.stl"] = project_root / exports["stl"]
+    if "3mf" in selected:
+        files_to_pack["cad/assembly.3mf"] = project_root / exports["3mf"]
+    if "gcode" in selected:
+        from ..engine.slicer import slice_assembly
+
+        sl = slice_assembly(assembly, project_root, use_native_cli=False)
+        if sl.get("gcode_path"):
+            files_to_pack["cad/enclosure.gcode"] = project_root / sl["gcode_path"]
     if "glb" in selected:
         files_to_pack["cad/assembly.glb"] = project_root / exports["glb"]
 

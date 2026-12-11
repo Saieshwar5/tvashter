@@ -21,6 +21,7 @@ ENGINEERING_TOOLS: list[dict[str, str]] = [
     {"id": "blender", "category": "render", "binary": "blender", "arch_hint": "sudo pacman -S blender"},
     {"id": "gmsh", "category": "cae", "binary": "gmsh", "arch_hint": "sudo pacman -S gmsh"},
     {"id": "calculix", "category": "cae", "binary": "ccx", "arch_hint": "yay -S calculix"},
+    {"id": "pdftotext", "category": "ecad", "binary": "pdftotext", "arch_hint": "sudo pacman -S poppler"},
     {"id": "podman", "category": "containers", "binary": "podman", "arch_hint": "sudo pacman -S podman"},
     {"id": "docker", "category": "containers", "binary": "docker", "arch_hint": "sudo pacman -S docker"},
 ]
@@ -29,7 +30,13 @@ PYTHON_EXTRAS: list[dict[str, str]] = [
     {"id": "fastapi", "module": "fastapi", "install_hint": "uv pip install fastapi uvicorn"},
     {"id": "pillow", "module": "PIL", "install_hint": "uv pip install pillow"},
     {"id": "pyyaml", "module": "yaml", "install_hint": "uv pip install PyYAML (optional; built-in fallback active)"},
-    {"id": "build123d", "module": "build123d", "install_hint": "uv pip install build123d (optional OpenCascade B-rep)"},
+    {"id": "numpy", "module": "numpy", "install_hint": "pip install 'tvashter[science]'"},
+    {"id": "scipy", "module": "scipy", "install_hint": "pip install 'tvashter[science]' (3D FVM thermal PDE)"},
+    {"id": "manifold3d", "module": "manifold3d", "install_hint": "pip install 'tvashter[cad]' (watertight C++ CSG)"},
+    {"id": "trimesh", "module": "trimesh", "install_hint": "pip install 'tvashter[cad]'"},
+    {"id": "build123d", "module": "build123d", "install_hint": "pip install 'tvashter[cad]' (OpenCascade B-rep)"},
+    {"id": "mujoco", "module": "mujoco", "install_hint": "pip install 'tvashter[physics]' (rigid-body dynamics)"},
+    {"id": "websockets", "module": "websockets", "install_hint": "pip install 'tvashter[collab]'"},
 ]
 
 

@@ -25,10 +25,14 @@ TOOL_REQUIRED_SCOPE: dict[str, str] = {
     "tvashter_library_search": "read_only",
     "tvashter_dfm_check": "read_only",
     "tvashter_ecad_verify": "read_only",
+    "tvashter_ecad_cosim": "read_only",
     "tvashter_datasheet_search": "read_only",
     "tvashter_power_budget": "read_only",
     "tvashter_simulate": "read_only",
+    "tvashter_simulate_industrial": "read_only",
+    "tvashter_run_benchmarks": "read_only",
     "tvashter_bom": "read_only",
+    "tvashter_supplier_quote": "read_only",
     "tvashter_deliver": "read_only",
     "tvashter_org_job_status": "read_only",
     # Builder tools (mutating engineering actions)
@@ -37,7 +41,12 @@ TOOL_REQUIRED_SCOPE: dict[str, str] = {
     "tvashter_render_studio": "builder",
     "tvashter_update_params": "builder",
     "tvashter_resolve_pin": "builder",
+    "tvashter_emboss": "builder",
+    "tvashter_brep_feature": "builder",
     "tvashter_export_step": "builder",
+    "tvashter_export_3mf": "builder",
+    "tvashter_slice": "builder",
+    "tvashter_ecad_autoroute": "builder",
     "tvashter_ecad_build": "builder",
     "tvashter_generate_firmware": "builder",
     "tvashter_calibrate": "builder",
@@ -51,13 +60,14 @@ TOOL_REQUIRED_SCOPE: dict[str, str] = {
 ORG_TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "tvashter_org_create_project",
-        "description": "Create and select a new Tvashter physical product workspace from any of the 5 templates (smart-enclosure, desk-lamp, mini-drone-frame, robot-arm-link, cnc-bracket).",
+        "description": "Create a new Tvashter physical product workspace from any of the 5 templates (smart-enclosure, desk-lamp, mini-drone-frame, robot-arm-link, cnc-bracket) and return its isolated project_id.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "name": {"type": "string"},
                 "template": {"type": "string", "default": "smart-enclosure"},
                 "empty_workspace": {"type": "boolean", "default": False},
+                "activate": {"type": "boolean", "default": True},
             },
             "required": ["name"],
             "additionalProperties": False,
@@ -65,12 +75,13 @@ ORG_TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "tvashter_org_job_start",
-        "description": "Start a tracked product-engineering job with chosen autonomy mode (co_pilot | milestone_gates | full_auto).",
+        "description": "Start a tracked product-engineering job with chosen autonomy mode (co_pilot | milestone_gates | full_auto). Supports optional project_id for concurrent multi-product execution.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "goal": {"type": "string"},
                 "autonomy_mode": {"type": "string", "enum": ["co_pilot", "milestone_gates", "full_auto"], "default": "milestone_gates"},
+                "project_id": {"type": "string"},
             },
             "required": ["goal"],
             "additionalProperties": False,
@@ -83,6 +94,7 @@ ORG_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "job_id": {"type": "string", "description": "Optional specific job ID; omit to list all jobs."},
+                "project_id": {"type": "string"},
             },
             "additionalProperties": False,
         },
@@ -94,6 +106,7 @@ ORG_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "job_id": {"type": "string"},
+                "project_id": {"type": "string"},
             },
             "required": ["job_id"],
             "additionalProperties": False,
@@ -101,7 +114,7 @@ ORG_TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "tvashter_deliver",
-        "description": "Build a composable SHA-256 signed Hardware Dossier ZIP containing either ['all'] or any exact custom subset of categories: step, stl, glb, gerbers, kicad, firmware, bom, renders, specs, verification, guide.",
+        "description": "Build a composable SHA-256 signed Hardware Dossier ZIP containing either ['all'] or any exact custom subset of categories: step, stl, 3mf, gcode, glb, gerbers, kicad, firmware, bom, renders, specs, verification, guide.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -111,6 +124,7 @@ ORG_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "description": f"Subset of {list(DELIVERY_CATEGORIES)} or ['all'].",
                 },
                 "label": {"type": "string", "default": "dossier"},
+                "project_id": {"type": "string"},
             },
             "additionalProperties": False,
         },
@@ -123,6 +137,7 @@ ORG_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "properties": {
                 "key": {"type": "string"},
                 "locked": {"type": "boolean"},
+                "project_id": {"type": "string"},
             },
             "required": ["key", "locked"],
             "additionalProperties": False,
@@ -140,9 +155,15 @@ def mount_http_mcp(
     get_active_root: Callable[[], Path],
     set_active_root: Callable[[Path], None],
     projects_base: Path,
+    rate_limit_per_min: int | None = None,
 ) -> None:
-    """Mount the authenticated Streamable HTTP MCP endpoint (`/mcp`) on the Tvashter daemon."""
+    """Mount the authenticated, concurrent, rate-limited Streamable HTTP MCP endpoint (`/mcp`)."""
+    from .concurrency import ProjectConcurrencyManager, TokenRateLimiter
+
     all_tools = [*TOOL_DEFINITIONS, *ORG_TOOL_DEFINITIONS]
+    concurrency = ProjectConcurrencyManager()
+    limiter = TokenRateLimiter(max_per_minute=rate_limit_per_min)
+    create_lock = __import__("threading").Lock()
 
     def _authenticate(request: Request) -> dict[str, Any]:
         auth_header = request.headers.get("authorization", "")
@@ -154,6 +175,21 @@ def mount_http_mcp(
         if tok is None:
             record_audit_event("mcp_auth", False, detail="Invalid or revoked API token")
             raise HTTPException(status_code=401, detail="Invalid or revoked Tvashter API token.")
+        allowed, retry_after = limiter.check(tok["id"])
+        if not allowed:
+            record_audit_event(
+                "mcp_rate_limit",
+                False,
+                actor=tok["name"],
+                scope=tok["scope"],
+                token_id=tok["id"],
+                detail=f"Rate limit exceeded ({limiter.max_per_minute}/min)",
+            )
+            raise HTTPException(
+                status_code=429,
+                detail=f"Rate limit exceeded for token '{tok['name']}'. Retry after {retry_after}s.",
+                headers={"Retry-After": str(retry_after)},
+            )
         return tok
 
     @app.post("/mcp")
@@ -177,6 +213,7 @@ def mount_http_mcp(
                         "version": __version__,
                         "authenticated_as": tok["name"],
                         "scope": tok["scope"],
+                        "concurrent_project_isolation": True,
                     },
                 },
             }
@@ -190,7 +227,7 @@ def mount_http_mcp(
 
         if method == "tools/call":
             tool_name = str(params.get("name", ""))
-            arguments = params.get("arguments") or {}
+            raw_args = dict(params.get("arguments") or {})
             req_scope = TOOL_REQUIRED_SCOPE.get(tool_name, "builder")
 
             if not scope_allows(tok["scope"], req_scope):
@@ -207,46 +244,61 @@ def mount_http_mcp(
                     detail=f"Token scope '{tok['scope']}' is not permitted to invoke '{tool_name}' (requires '{req_scope}').",
                 )
 
-            root = get_active_root()
+            # Extract optional per-request project_id (from arguments or X-Tvashter-Project header)
+            project_id = raw_args.pop("project_id", None) or request.headers.get("x-tvashter-project")
+            arguments = raw_args
+
             try:
                 if tool_name == "tvashter_org_create_project":
-                    slug = _slugify(str(arguments["name"]))
-                    target = projects_base / slug
-                    n = 2
-                    while target.exists() and (target / "tvashter.yaml").exists():
-                        target = projects_base / f"{slug}-{n}"
-                        n += 1
-                    res = init_project(
-                        target,
-                        name=str(arguments["name"]),
-                        template=str(arguments.get("template", "smart-enclosure")),
-                        empty_workspace=bool(arguments.get("empty_workspace", False)),
-                    )
-                    set_active_root(Path(res["root"]).resolve())
+                    with create_lock:
+                        slug = _slugify(str(arguments["name"]))
+                        target = projects_base / slug
+                        n = 2
+                        while target.exists() and (target / "tvashter.yaml").exists():
+                            target = projects_base / f"{slug}-{n}"
+                            n += 1
+                        res = init_project(
+                            target,
+                            name=str(arguments["name"]),
+                            template=str(arguments.get("template", "smart-enclosure")),
+                            empty_workspace=bool(arguments.get("empty_workspace", False)),
+                        )
+                    created_root = Path(res["root"]).resolve()
+                    if bool(arguments.get("activate", True)):
+                        set_active_root(created_root)
+                    res["project_id"] = created_root.name
+                    root = created_root
                     payload: Any = res
-                elif tool_name == "tvashter_org_job_start":
-                    payload = create_job(
-                        root,
-                        goal=str(arguments["goal"]),
-                        autonomy_mode=str(arguments.get("autonomy_mode", "milestone_gates")),
-                        auto_advance=True,
-                    )
-                elif tool_name == "tvashter_org_job_status":
-                    jid = arguments.get("job_id")
-                    payload = get_job(root, str(jid)) if jid else {"jobs": list_jobs(root)}
-                elif tool_name == "tvashter_org_job_approve":
-                    payload = approve_milestone(root, str(arguments["job_id"]), approver=tok["name"])
-                elif tool_name == "tvashter_deliver":
-                    payload = deliver_artifacts(
-                        root,
-                        include=arguments.get("include"),
-                        label=str(arguments.get("label", "dossier")),
-                    )
-                elif tool_name == "tvashter_admin_set_lock":
-                    payload = set_param_lock(root, str(arguments["key"]), bool(arguments["locked"]))
                 else:
-                    handler = TvashterMCPHandler(root)
-                    payload = handler.execute_tool(tool_name, arguments)
+                    target_root = concurrency.resolve_project_root(
+                        project_id,
+                        default_root=get_active_root(),
+                        projects_base=projects_base,
+                    )
+                    with concurrency.project_lock(target_root) as root:
+                        if tool_name == "tvashter_org_job_start":
+                            payload = create_job(
+                                root,
+                                goal=str(arguments["goal"]),
+                                autonomy_mode=str(arguments.get("autonomy_mode", "milestone_gates")),
+                                auto_advance=True,
+                            )
+                        elif tool_name == "tvashter_org_job_status":
+                            jid = arguments.get("job_id")
+                            payload = get_job(root, str(jid)) if jid else {"jobs": list_jobs(root)}
+                        elif tool_name == "tvashter_org_job_approve":
+                            payload = approve_milestone(root, str(arguments["job_id"]), approver=tok["name"])
+                        elif tool_name == "tvashter_deliver":
+                            payload = deliver_artifacts(
+                                root,
+                                include=arguments.get("include"),
+                                label=str(arguments.get("label", "dossier")),
+                            )
+                        elif tool_name == "tvashter_admin_set_lock":
+                            payload = set_param_lock(root, str(arguments["key"]), bool(arguments["locked"]))
+                        else:
+                            handler = TvashterMCPHandler(root)
+                            payload = handler.execute_tool(tool_name, arguments)
 
                 record_audit_event(
                     f"mcp:{tool_name}",

@@ -8,7 +8,10 @@ over verified component datasheets and any PDF/Markdown/Text files dropped into
 from __future__ import annotations
 
 import re
+import shutil
 import sqlite3
+import subprocess
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -86,12 +89,57 @@ def _db_path(project_root: Path) -> Path:
     return d / "datasheets.sqlite3"
 
 
+def _extract_pdf_text_pure_python(raw: bytes) -> str:
+    """Decompress FlateDecode PDF streams and extract Tj/TJ text strings cleanly in pure Python."""
+    parts: list[str] = []
+
+    def _pull_text_ops(stream_bytes: bytes) -> None:
+        # Match PDF literal strings inside parentheses (...) used by Tj and TJ text operators
+        for m in re.finditer(rb"\(([^()\\]{2,}|\\.)+\)", stream_bytes):
+            txt = m.group(0)[1:-1].decode("latin-1", errors="ignore")
+            txt = txt.replace("\\(", "(").replace("\\)", ")").replace("\\\\", "\\")
+            if any(ch.isalnum() for ch in txt):
+                parts.append(txt)
+
+    # 1. Decompress FlateDecode / zlib streams between stream..endstream markers
+    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw, flags=re.DOTALL):
+        body = m.group(1)
+        for candidate in (body, body.strip()):
+            try:
+                decompressed = zlib.decompress(candidate)
+                _pull_text_ops(decompressed)
+                break
+            except zlib.error:
+                continue
+        else:
+            _pull_text_ops(body)
+
+    if parts:
+        return " ".join(parts)[:32000]
+
+    # 2. Fallback: raw printable ASCII runs inside uncompressed PDF payloads
+    chunks = re.findall(rb"[A-Za-z0-9][A-Za-z0-9 _\-\.,:/\(\)\+]{4,}", raw)
+    return " ".join(c.decode("ascii", errors="ignore") for c in chunks[:1500])
+
+
 def _extract_file_text(path: Path) -> str:
     raw = path.read_bytes()
     if path.suffix.lower() == ".pdf":
-        # Lightweight stdlib extraction of printable ASCII strings inside PDF streams
-        chunks = re.findall(rb"[A-Za-z0-9][A-Za-z0-9 _\-\.,:/\(\)\+]{4,}", raw)
-        return " ".join(c.decode("ascii", errors="ignore") for c in chunks[:1200])
+        pdftotext_bin = shutil.which("pdftotext")
+        if pdftotext_bin:
+            try:
+                proc = subprocess.run(
+                    [pdftotext_bin, str(path), "-"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    return proc.stdout[:32000]
+            except (OSError, subprocess.SubprocessError):
+                pass
+        return _extract_pdf_text_pure_python(raw)
     return raw.decode("utf-8", errors="ignore")[:24000]
 
 

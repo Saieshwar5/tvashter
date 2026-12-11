@@ -250,27 +250,57 @@ def _generate_kicad_pcb(project_name: str, ecad: dict[str, Any], pcb_lx: float, 
             ]
         )
 
-    # Copper routing segments between connected blocks
-    blk_map = {b["id"]: b for b in blocks}
-    for idx, conn in enumerate(ecad.get("connections", [])):
-        a = blk_map.get(conn["from"])
-        b = blk_map.get(conn["to"])
-        if not a or not b:
-            continue
-        ax, ay = a.get("pos_mm", [10.0, 10.0])
-        bx, by = b.get("pos_mm", [20.0, 20.0])
-        w = pwr_w if conn.get("kind") == "power" else 0.2
-        nid = net_ids.get(conn["net"], 0)
+    # 2-Layer A* Manhattan Autorouted copper segments, vias, and B.Cu GND copper pour
+    from .autorouter import route_pcb_netlist
+
+    routed = route_pcb_netlist(ecad, pcb_lx, pcb_ly)
+    for idx, seg in enumerate(routed["segments"]):
+        sx, sy = seg["start_mm"]
+        ex, ey = seg["end_mm"]
+        w = float(seg["width_mm"])
+        layer = seg["layer"]
+        nid = net_ids.get(seg["net"], 0)
         lines.append(
-            f'  (segment (start {float(ax):.2f} {float(ay):.2f}) (end {float(bx):.2f} {float(by):.2f}) (width {w:.2f}) (layer "F.Cu") (net {nid}) (uuid "{_uid(f"seg:{idx}")}"))'
+            f'  (segment (start {sx:.2f} {sy:.2f}) (end {ex:.2f} {ey:.2f}) (width {w:.2f}) (layer "{layer}") (net {nid}) (uuid "{_uid(f"seg:{idx}")}"))'
         )
+    for idx, via in enumerate(routed["vias"]):
+        vx, vy = via["at_mm"]
+        nid = net_ids.get(via["net"], 0)
+        lines.append(
+            f'  (via (at {vx:.2f} {vy:.2f}) (size {via["size_mm"]:.2f}) (drill {via["drill_mm"]:.2f}) (layers "F.Cu" "B.Cu") (net {nid}) (uuid "{_uid(f"via:{idx}")}"))'
+        )
+
+    # Full B.Cu GND copper pour zone
+    gnd_nid = net_ids.get("GND", 0)
+    poly_pts = " ".join(f"(xy {pt[0]:.2f} {pt[1]:.2f})" for pt in routed["ground_pour"]["polygon_mm"])
+    lines.extend(
+        [
+            f'  (zone (net {gnd_nid}) (net_name "GND") (layer "B.Cu") (uuid "{_uid("zone:gnd")}")',
+            "    (connect_pads (clearance 0.25))",
+            "    (min_thickness 0.25)",
+            "    (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3))",
+            f"    (polygon (pts {poly_pts}))",
+            "  )",
+        ]
+    )
 
     lines.append(")")
     return "\n".join(lines) + "\n"
 
 
-def _write_jlcpcb_fab_pack(project_root: Path, ecad: dict[str, Any], pcb_lx: float, pcb_ly: float) -> dict[str, str]:
-    """Generate ready-to-upload JLCPCB / PCBWay BOM CSV, CPL CSV, and RS-274X Gerber/Excellon files."""
+def _write_jlcpcb_fab_pack(
+    project_root: Path,
+    ecad: dict[str, Any],
+    pcb_lx: float,
+    pcb_ly: float,
+    routed: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Generate ready-to-upload JLCPCB / PCBWay BOM CSV, CPL CSV, and autorouted RS-274X Gerber/Excellon files."""
+    from .autorouter import route_pcb_netlist
+
+    if routed is None:
+        routed = route_pcb_netlist(ecad, pcb_lx, pcb_ly)
+
     fab_dir = project_root / "elec" / "fab_pack"
     gerber_dir = fab_dir / "gerbers"
     gerber_dir.mkdir(parents=True, exist_ok=True)
@@ -298,7 +328,7 @@ def _write_jlcpcb_fab_pack(project_root: Path, ecad: dict[str, Any], pcb_lx: flo
     cpl_path = fab_dir / "cpl_jlcpcb.csv"
     cpl_path.write_text(cpl_buf.getvalue(), encoding="utf-8")
 
-    # 3. RS-274X Edge.Cuts, Front Copper, Back Copper, and Excellon Drill
+    # 3. RS-274X Edge.Cuts, Autorouted Front Copper, Back Copper + GND Pour, and Excellon Drill (M2.5 + Vias)
     def _gcoord(mm: float) -> int:
         return int(round(mm * 10000))  # FSLAX44Y44 (0.0001 mm units)
 
@@ -317,38 +347,66 @@ def _write_jlcpcb_fab_pack(project_root: Path, ecad: dict[str, Any], pcb_lx: flo
             "M02*",
         ]
     ) + "\n"
-    fcu_gerber = "\n".join(
-        [
-            "G04 Tvashter RS-274X F.Cu*",
-            "%FSLAX44Y44*%",
-            "%MOMM*%",
-            "%ADD10C,0.5000*%",
-            "D10*",
-            f"X{_gcoord(4.5)}Y{_gcoord(19.0)}D02*",
-            f"X{_gcoord(28.0)}Y{_gcoord(22.0)}D01*",
-            "M02*",
-        ]
-    ) + "\n"
-    bcu_gerber = "G04 Tvashter RS-274X B.Cu Ground Pour*\n%FSLAX44Y44*%\n%MOMM*%\nM02*\n"
-    drill_file = "\n".join(
-        [
-            "M48",
-            "METRIC,TZ",
-            "T1C2.700",
-            "%",
-            "T1",
-            "X3.50Y3.50",
-            f"X{pcb_lx - 3.5:.2f}Y3.50",
-            f"X3.50Y{pcb_ly - 3.5:.2f}",
-            f"X{pcb_lx - 3.5:.2f}Y{pcb_ly - 3.5:.2f}",
-            "M30",
-        ]
-    ) + "\n"
+
+    fcu_lines = [
+        "G04 Tvashter RS-274X Autorouted F.Cu*",
+        "%FSLAX44Y44*%",
+        "%MOMM*%",
+        "%ADD10C,0.5000*%",
+        "%ADD11C,0.2000*%",
+        "%ADD12C,0.6000*%",
+    ]
+    bcu_lines = [
+        "G04 Tvashter RS-274X Autorouted B.Cu + GND Pour*",
+        "%FSLAX44Y44*%",
+        "%MOMM*%",
+        "%ADD10C,0.5000*%",
+        "%ADD11C,0.2000*%",
+        "%ADD12C,0.6000*%",
+    ]
+    for seg in routed["segments"]:
+        ap = "D10*" if float(seg["width_mm"]) >= 0.35 else "D11*"
+        sx, sy = seg["start_mm"]
+        ex, ey = seg["end_mm"]
+        target = fcu_lines if seg["layer"] == "F.Cu" else bcu_lines
+        target.extend([ap, f"X{_gcoord(sx)}Y{_gcoord(sy)}D02*", f"X{_gcoord(ex)}Y{_gcoord(ey)}D01*"])
+    for via in routed["vias"]:
+        vx, vy = via["at_mm"]
+        fcu_lines.extend(["D12*", f"X{_gcoord(vx)}Y{_gcoord(vy)}D03*"])
+        bcu_lines.extend(["D12*", f"X{_gcoord(vx)}Y{_gcoord(vy)}D03*"])
+    # GND pour region polygon on B.Cu (G36..G37)
+    gp = routed["ground_pour"]["polygon_mm"]
+    bcu_lines.append("G36*")
+    bcu_lines.append(f"X{_gcoord(gp[0][0])}Y{_gcoord(gp[0][1])}D02*")
+    for pt in gp[1:] + [gp[0]]:
+        bcu_lines.append(f"X{_gcoord(pt[0])}Y{_gcoord(pt[1])}D01*")
+    bcu_lines.append("G37*")
+    fcu_lines.append("M02*")
+    bcu_lines.append("M02*")
+
+    drill_lines = [
+        "M48",
+        "METRIC,TZ",
+        "T1C2.700",
+        "T2C0.300",
+        "%",
+        "T1",
+        "X3.50Y3.50",
+        f"X{pcb_lx - 3.5:.2f}Y3.50",
+        f"X3.50Y{pcb_ly - 3.5:.2f}",
+        f"X{pcb_lx - 3.5:.2f}Y{pcb_ly - 3.5:.2f}",
+    ]
+    if routed["vias"]:
+        drill_lines.append("T2")
+        for via in routed["vias"]:
+            vx, vy = via["at_mm"]
+            drill_lines.append(f"X{vx:.2f}Y{vy:.2f}")
+    drill_lines.append("M30")
 
     (gerber_dir / "main-Edge_Cuts.gm1").write_text(edge_gerber, encoding="utf-8")
-    (gerber_dir / "main-F_Cu.gtl").write_text(fcu_gerber, encoding="utf-8")
-    (gerber_dir / "main-B_Cu.gbl").write_text(bcu_gerber, encoding="utf-8")
-    (gerber_dir / "main-PTH.drl").write_text(drill_file, encoding="utf-8")
+    (gerber_dir / "main-F_Cu.gtl").write_text("\n".join(fcu_lines) + "\n", encoding="utf-8")
+    (gerber_dir / "main-B_Cu.gbl").write_text("\n".join(bcu_lines) + "\n", encoding="utf-8")
+    (gerber_dir / "main-PTH.drl").write_text("\n".join(drill_lines) + "\n", encoding="utf-8")
 
     return {
         "bom_csv": str(bom_path.relative_to(project_root)),
@@ -358,7 +416,9 @@ def _write_jlcpcb_fab_pack(project_root: Path, ecad: dict[str, Any], pcb_lx: flo
 
 
 def build_kicad_and_fab_pack(project_root: Path) -> dict[str, Any]:
-    """Generate KiCad schematic & PCB files, run ERC/DRC verification, and emit JLCPCB Fab Pack."""
+    """Generate autorouted KiCad schematic & PCB files, run ERC/DRC verification, and emit JLCPCB Fab Pack."""
+    from .autorouter import route_pcb_netlist
+
     doc = ensure_block_diagram(project_root)
     ecad = doc.get("ecad", {})
     interfaces = load_yaml_file(project_root / "specs" / "interfaces.yaml") if (project_root / "specs" / "interfaces.yaml").exists() else {}
@@ -372,15 +432,25 @@ def build_kicad_and_fab_pack(project_root: Path) -> dict[str, Any]:
     sch_path = kicad_dir / "main.kicad_sch"
     pcb_path = kicad_dir / "main.kicad_pcb"
 
+    routed = route_pcb_netlist(ecad, pcb_lx, pcb_ly)
     sch_path.write_text(_generate_kicad_sch(project_name, ecad), encoding="utf-8")
     pcb_path.write_text(_generate_kicad_pcb(project_name, ecad, pcb_lx, pcb_ly), encoding="utf-8")
 
-    fab = _write_jlcpcb_fab_pack(project_root, ecad, pcb_lx, pcb_ly)
+    fab = _write_jlcpcb_fab_pack(project_root, ecad, pcb_lx, pcb_ly, routed=routed)
     verification = verify_electronics(project_root)
 
     return {
         "kicad_sch": str(sch_path.relative_to(project_root)),
         "kicad_pcb": str(pcb_path.relative_to(project_root)),
         "fab_pack": fab,
+        "autoroute": {
+            "router": routed["router"],
+            "routed_count": routed["routed_count"],
+            "unrouted_count": routed["unrouted_count"],
+            "segment_count": routed["segment_count"],
+            "via_count": routed["via_count"],
+            "total_trace_length_mm": routed["total_trace_length_mm"],
+            "drc_passed": routed["drc_passed"],
+        },
         "verification": verification,
     }

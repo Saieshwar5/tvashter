@@ -183,6 +183,8 @@ def build_brep_feature_parts(project_root: Path, base_parts: list[Box3D]) -> lis
                 )
             )
         elif kind == "vent_grille":
+            from .csg_kernel import apply_boolean_op, has_manifold3d
+
             count = max(1, min(20, int(p.get("count", 5))))
             sw = float(p.get("slot_width_mm", 2.0))
             sl = float(p.get("slot_length_mm", 18.0))
@@ -190,53 +192,94 @@ def build_brep_feature_parts(project_root: Path, base_parts: list[Box3D]) -> lis
             ox = target.center[0] + float(p.get("offset_x_mm", 0.0))
             oy = target.center[1] + float(p.get("offset_y_mm", 0.0))
             start_x = ox - ((count - 1) * pitch) / 2.0
-            for idx in range(count):
-                out.append(
-                    Box3D(
-                        part_id=f"{fid}_slot_{idx + 1}",
-                        label=f"Vent Slot {idx + 1}",
+            real_cut_ok = False
+            if has_manifold3d():
+                for idx in range(count):
+                    cutter = Box3D(
+                        part_id=f"{fid}_cutter_{idx}",
+                        label="Vent Cutter",
                         category="enclosure",
                         source_file="specs/brep_features.yaml",
                         semantic_tag="brep_cutout",
-                        center=(start_x + idx * pitch, oy, z1 + 0.08),
-                        size=(sw, sl, 0.25),
+                        center=(start_x + idx * pitch, oy, target.center[2]),
+                        size=(sw, sl, target.size[2] + 2.0),
                         color_hex="#0f172a",
-                        mass_override_g=0.0,
-                        cutaway_lift=target.cutaway_lift,
-                        shape="box",
                     )
-                )
+                    res = apply_boolean_op(target, cutter, op="difference")
+                    real_cut_ok = real_cut_ok or bool(res.get("applied"))
+            if not real_cut_ok:
+                for idx in range(count):
+                    out.append(
+                        Box3D(
+                            part_id=f"{fid}_slot_{idx + 1}",
+                            label=f"Vent Slot {idx + 1}",
+                            category="enclosure",
+                            source_file="specs/brep_features.yaml",
+                            semantic_tag="brep_cutout",
+                            center=(start_x + idx * pitch, oy, z1 + 0.08),
+                            size=(sw, sl, 0.25),
+                            color_hex="#0f172a",
+                            mass_override_g=0.0,
+                            cutaway_lift=target.cutaway_lift,
+                            shape="box",
+                        )
+                    )
         elif kind == "cutout":
+            from .csg_kernel import apply_boolean_op, has_manifold3d
+
             face = str(p.get("face", "front")).lower()
             cw = float(p.get("width_mm", 12.0))
             ch = float(p.get("height_mm", 6.0))
             ou = float(p.get("offset_u_mm", 0.0))
             ov = float(p.get("offset_v_mm", 0.0))
+            c_shape = "cylinder" if str(p.get("shape", "rect")).lower() == "circle" else "box"
             if face == "top":
-                ctr, sz = (target.center[0] + ou, target.center[1] + ov, z1 + 0.08), (cw, ch, 0.25)
+                ctr, sz = (target.center[0] + ou, target.center[1] + ov, target.center[2]), (cw, ch, target.size[2] + 2.0)
+                fb_ctr, fb_sz = (target.center[0] + ou, target.center[1] + ov, z1 + 0.08), (cw, ch, 0.25)
             elif face == "back":
-                ctr, sz = (target.center[0] + ou, y0 - 0.08, target.center[2] + ov), (cw, 0.25, ch)
+                ctr, sz = (target.center[0] + ou, target.center[1], target.center[2] + ov), (cw, target.size[1] + 2.0, ch)
+                fb_ctr, fb_sz = (target.center[0] + ou, y0 - 0.08, target.center[2] + ov), (cw, 0.25, ch)
             elif face == "left":
-                ctr, sz = (x0 - 0.08, target.center[1] + ou, target.center[2] + ov), (0.25, cw, ch)
+                ctr, sz = (target.center[0], target.center[1] + ou, target.center[2] + ov), (target.size[0] + 2.0, cw, ch)
+                fb_ctr, fb_sz = (x0 - 0.08, target.center[1] + ou, target.center[2] + ov), (0.25, cw, ch)
             elif face == "right":
-                ctr, sz = (x1 + 0.08, target.center[1] + ou, target.center[2] + ov), (0.25, cw, ch)
+                ctr, sz = (target.center[0], target.center[1] + ou, target.center[2] + ov), (target.size[0] + 2.0, cw, ch)
+                fb_ctr, fb_sz = (x1 + 0.08, target.center[1] + ou, target.center[2] + ov), (0.25, cw, ch)
             else:
-                ctr, sz = (target.center[0] + ou, y1 + 0.08, target.center[2] + ov), (cw, 0.25, ch)
-            out.append(
-                Box3D(
-                    part_id=fid,
-                    label=str(feat.get("label") or f"Boolean Cutout ({face})"),
+                ctr, sz = (target.center[0] + ou, target.center[1], target.center[2] + ov), (cw, target.size[1] + 2.0, ch)
+                fb_ctr, fb_sz = (target.center[0] + ou, y1 + 0.08, target.center[2] + ov), (cw, 0.25, ch)
+
+            real_cut_ok = False
+            if has_manifold3d():
+                cutter = Box3D(
+                    part_id=f"{fid}_cutter",
+                    label="Cutout Cutter",
                     category="enclosure",
                     source_file="specs/brep_features.yaml",
                     semantic_tag="brep_cutout",
                     center=ctr,
                     size=sz,
                     color_hex="#0f172a",
-                    mass_override_g=0.0,
-                    cutaway_lift=target.cutaway_lift,
-                    shape="cylinder" if str(p.get("shape", "rect")).lower() == "circle" else "box",
+                    shape=c_shape,
                 )
-            )
+                res = apply_boolean_op(target, cutter, op="difference")
+                real_cut_ok = bool(res.get("applied"))
+            if not real_cut_ok:
+                out.append(
+                    Box3D(
+                        part_id=fid,
+                        label=str(feat.get("label") or f"Boolean Cutout ({face})"),
+                        category="enclosure",
+                        source_file="specs/brep_features.yaml",
+                        semantic_tag="brep_cutout",
+                        center=fb_ctr,
+                        size=fb_sz,
+                        color_hex="#0f172a",
+                        mass_override_g=0.0,
+                        cutaway_lift=target.cutaway_lift,
+                        shape=c_shape,
+                    )
+                )
         elif kind == "fillet":
             r = max(0.0, float(p.get("radius_mm", 2.5)))
             if r > 0.1 and target.shape == "box":

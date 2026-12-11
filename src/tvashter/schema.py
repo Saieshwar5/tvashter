@@ -29,12 +29,13 @@ class Box3D:
     cutaway_lift: bool = False
     locked_by_human: bool = False
     material_name: str = ""
-    shape: str = "box"  # "box" | "rounded_box" | "cylinder" | "tube" | "cone" | "imported_mesh"
+    shape: str = "box"  # "box" | "rounded_box" | "cylinder" | "tube" | "cone" | "imported_mesh" | "csg_mesh"
     fillet_mm: float = 0.0
     wall_mm: float = 0.0
     top_radius_ratio: float = 1.0
     emboss_text: str = ""
     mesh_triangles: list[list[list[float]]] | None = None
+    volume_override_mm3: float | None = None
 
     @property
     def bounds(self) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
@@ -49,6 +50,8 @@ class Box3D:
     def volume_mm3(self) -> float:
         import math
 
+        if self.volume_override_mm3 is not None:
+            return max(0.0, float(self.volume_override_mm3))
         sx, sy, sz = max(0.0, self.size[0]), max(0.0, self.size[1]), max(0.0, self.size[2])
         if self.shape == "cylinder":
             rx, ry = sx / 2.0, sy / 2.0

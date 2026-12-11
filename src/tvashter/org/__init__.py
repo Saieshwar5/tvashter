@@ -8,6 +8,7 @@ from .auth import (
     record_audit_event,
     revoke_token,
     scope_allows,
+    token_allows_project,
     verify_token,
 )
 from .concurrency import (

@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from .. import __version__
 from ..mcp_server import MCP_PROTOCOL_VERSION, TOOL_DEFINITIONS, TvashterMCPHandler
 from ..workspace import init_project, set_param_lock
-from .auth import record_audit_event, scope_allows, verify_token
+from .auth import record_audit_event, scope_allows, token_allows_project, verify_token
 from .delivery import DELIVERY_CATEGORIES, deliver_artifacts
 from .jobs import approve_milestone, create_job, get_job, list_jobs, run_job_step
 
@@ -36,6 +36,8 @@ TOOL_REQUIRED_SCOPE: dict[str, str] = {
     "tvashter_supplier_quote": "read_only",
     "tvashter_deliver": "read_only",
     "tvashter_org_job_status": "read_only",
+    "tvashter_comments_list": "read_only",
+    "tvashter_fab_quote": "read_only",
     # Builder tools (mutating engineering actions)
     "tvashter_build": "builder",
     "tvashter_render": "builder",
@@ -55,10 +57,8 @@ TOOL_REQUIRED_SCOPE: dict[str, str] = {
     "tvashter_ecad_build": "builder",
     "tvashter_ecad_roundtrip": "builder",
     "tvashter_autonomous_design": "builder",
-    "tvashter_comments_list": "reader",
     "tvashter_comment_add": "builder",
     "tvashter_printer_send": "builder",
-    "tvashter_fab_quote": "reader",
     "tvashter_generate_firmware": "builder",
     "tvashter_calibrate": "builder",
     "tvashter_org_create_project": "builder",
@@ -212,7 +212,7 @@ def mount_http_mcp(
         params = body.get("params") or {}
 
         if method == "initialize":
-            record_audit_event("mcp_initialize", True, actor=tok["name"], scope=tok["scope"], token_id=tok["id"])
+            record_audit_event("mcp_initialize", True, actor=tok["name"], scope=tok["scope"], token_id=tok["id"], tenant_id=tok.get("tenant_id", "default"))
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -224,6 +224,8 @@ def mount_http_mcp(
                         "version": __version__,
                         "authenticated_as": tok["name"],
                         "scope": tok["scope"],
+                        "tenant_id": tok.get("tenant_id", "default"),
+                        "allowed_projects": tok.get("allowed_projects", []),
                         "concurrent_project_isolation": True,
                     },
                 },
@@ -248,6 +250,7 @@ def mount_http_mcp(
                     actor=tok["name"],
                     scope=tok["scope"],
                     token_id=tok["id"],
+                    tenant_id=tok.get("tenant_id", "default"),
                     detail=f"Requires scope '{req_scope}'",
                 )
                 raise HTTPException(
@@ -259,10 +262,36 @@ def mount_http_mcp(
             project_id = raw_args.pop("project_id", None) or request.headers.get("x-tvashter-project")
             arguments = raw_args
 
+            if tool_name != "tvashter_org_create_project":
+                resolved_check = concurrency.resolve_project_root(
+                    project_id,
+                    default_root=get_active_root(),
+                    projects_base=projects_base,
+                )
+                if not token_allows_project(tok, resolved_check.name):
+                    record_audit_event(
+                        "mcp_tenant_denied",
+                        False,
+                        actor=tok["name"],
+                        scope=tok["scope"],
+                        token_id=tok["id"],
+                        tenant_id=tok.get("tenant_id", "default"),
+                        detail=f"Project '{resolved_check.name}' outside allowed_projects {tok.get('allowed_projects', [])}",
+                    )
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Tenant isolation: token '{tok['name']}' (tenant={tok.get('tenant_id', 'default')}) is not authorized for project '{resolved_check.name}'.",
+                    )
+
             try:
                 if tool_name == "tvashter_org_create_project":
                     with create_lock:
                         slug = _slugify(str(arguments["name"]))
+                        if not token_allows_project(tok, slug):
+                            raise HTTPException(
+                                status_code=403,
+                                detail=f"Tenant isolation: token '{tok['name']}' cannot create project '{slug}'.",
+                            )
                         target = projects_base / slug
                         n = 2
                         while target.exists() and (target / "tvashter.yaml").exists():
@@ -328,6 +357,8 @@ def mount_http_mcp(
                         "isError": False,
                     },
                 }
+            except HTTPException:
+                raise
             except Exception as exc:
                 record_audit_event(
                     f"mcp:{tool_name}",

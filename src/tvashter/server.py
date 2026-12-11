@@ -6,11 +6,12 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import __version__
@@ -210,6 +211,71 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             await watcher.stop()
 
     app = FastAPI(title="Tvashter Studio Daemon", version=__version__, lifespan=_lifespan)
+    started_at = time.monotonic()
+    metrics_state: dict[str, int] = {
+        "http_requests_total": 0,
+        "http_errors_total": 0,
+        "mcp_requests_total": 0,
+    }
+
+    @app.middleware("http")
+    async def _metrics_middleware(request: Request, call_next):
+        metrics_state["http_requests_total"] += 1
+        if request.url.path == "/mcp":
+            metrics_state["mcp_requests_total"] += 1
+        response = await call_next(request)
+        if response.status_code >= 400:
+            metrics_state["http_errors_total"] += 1
+        return response
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, Any]:
+        from .sim.native_solvers import _detect_solvers
+
+        solvers = _detect_solvers()
+        return {
+            "status": "ok",
+            "version": __version__,
+            "uptime_seconds": round(time.monotonic() - started_at, 2),
+            "active_project": _root().name,
+            "ws_event_clients": len(hub._clients),
+            "collab_peers": collab_hub.active_connection_count(),
+            "native_solvers": {k: bool(v) for k, v in solvers.items()},
+        }
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    def prometheus_metrics() -> PlainTextResponse:
+        from .comments import get_review_signoff_summary
+
+        uptime = round(time.monotonic() - started_at, 2)
+        signoff = get_review_signoff_summary(_root())
+        lines = [
+            "# HELP tvashter_uptime_seconds Process uptime in seconds.",
+            "# TYPE tvashter_uptime_seconds gauge",
+            f"tvashter_uptime_seconds {uptime}",
+            "# HELP tvashter_http_requests_total Total HTTP requests handled.",
+            "# TYPE tvashter_http_requests_total counter",
+            f"tvashter_http_requests_total {metrics_state['http_requests_total']}",
+            "# HELP tvashter_http_errors_total Total HTTP 4xx/5xx responses.",
+            "# TYPE tvashter_http_errors_total counter",
+            f"tvashter_http_errors_total {metrics_state['http_errors_total']}",
+            "# HELP tvashter_mcp_requests_total Total /mcp JSON-RPC requests.",
+            "# TYPE tvashter_mcp_requests_total counter",
+            f"tvashter_mcp_requests_total {metrics_state['mcp_requests_total']}",
+            "# HELP tvashter_active_collab_peers Active real-time collaboration WebSocket peers.",
+            "# TYPE tvashter_active_collab_peers gauge",
+            f"tvashter_active_collab_peers {collab_hub.active_connection_count()}",
+            "# HELP tvashter_active_ws_events Active Studio event WebSocket clients.",
+            "# TYPE tvashter_active_ws_events gauge",
+            f"tvashter_active_ws_events {len(hub._clients)}",
+            "# HELP tvashter_open_review_comments Open 3D design-review comment threads.",
+            "# TYPE tvashter_open_review_comments gauge",
+            f"tvashter_open_review_comments {signoff['open_count']}",
+            "# HELP tvashter_registered_projects Registered projects in Studio Home.",
+            "# TYPE tvashter_registered_projects gauge",
+            f"tvashter_registered_projects {len(list_registered_projects())}",
+        ]
+        return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     def _full_snapshot(do_render: bool = True) -> dict[str, Any]:
         root = _root()
@@ -279,6 +345,10 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
     @app.get("/", response_class=HTMLResponse)
     def serve_ui() -> HTMLResponse:
         return HTMLResponse(web_html.read_text(encoding="utf-8"))
+
+    @app.get("/favicon.ico")
+    def serve_favicon() -> PlainTextResponse:
+        return PlainTextResponse("", status_code=204)
 
     @app.get("/static/tvashter-webgl.js")
     def serve_webgl_vendor() -> FileResponse:
@@ -997,10 +1067,20 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
     def api_org_create_token(payload: dict[str, Any]) -> dict[str, Any]:
         from .org import create_token
 
+        raw_allowed = payload.get("allowed_projects")
+        if isinstance(raw_allowed, str):
+            allowed_list = [p.strip() for p in raw_allowed.split(",") if p.strip()]
+        elif isinstance(raw_allowed, list):
+            allowed_list = [str(p).strip() for p in raw_allowed if str(p).strip()]
+        else:
+            allowed_list = []
+
         try:
             return create_token(
                 name=str(payload.get("name", "Org Agent")),
                 scope=str(payload.get("scope", "read_only")),
+                tenant_id=str(payload.get("tenant_id", "default")),
+                allowed_projects=allowed_list,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

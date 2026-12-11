@@ -262,6 +262,33 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "tvashter_ecad_autoroute",
+        "description": "Run 2-layer Manhattan/A* copper PCB autorouting on F.Cu and B.Cu with automatic vias, mounting-hole keepouts, and B.Cu GND copper pour.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "grid_mm": {"type": "number", "default": 0.5},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_ecad_cosim",
+        "description": "Run 3D populated PCB <-> mechanical enclosure clearance and interference co-simulation and export elec/kicad/pcb_populated.step.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_supplier_quote",
+        "description": "Query live InvenTree warehouse (when configured) or distributor pricing catalog for stock quantities, lead times, and Qty 1/10/100/1000 reel breaks across the full BOM.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fab_preset": {"type": "string", "default": "JLCPCB_MJF"},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -510,6 +537,24 @@ class TvashterMCPHandler:
                 "passed": report.passed,
                 "part_count": len(assembly.parts),
             }
+
+        if name == "tvashter_ecad_autoroute":
+            from .ecad import autoroute_project_pcb
+
+            return autoroute_project_pcb(self.project_root, grid_mm=float(args.get("grid_mm", 0.5)))
+
+        if name == "tvashter_ecad_cosim":
+            from .ecad import run_pcb_mechanical_cosim
+
+            return run_pcb_mechanical_cosim(self.project_root)
+
+        if name == "tvashter_supplier_quote":
+            from .bom import generate_bom
+            from .suppliers import quote_bom_suppliers
+
+            assembly = build_assembly(self.project_root)
+            bom = generate_bom(assembly, self.project_root, fab_preset=str(args.get("fab_preset", "JLCPCB_MJF")))
+            return quote_bom_suppliers(bom, use_live_api=True)
 
         raise KeyError(f"Unknown tool: {name}")
 

@@ -778,6 +778,21 @@ def create_app(project_root: Path) -> FastAPI:
         hub.notify("firmware_generated", {"pin_map": res["pin_map_h"]})
         return res
 
+    @app.post("/api/ecad/autoroute")
+    def api_ecad_autoroute(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .ecad import autoroute_project_pcb
+
+        grid_mm = float((payload or {}).get("grid_mm", 0.5))
+        res = autoroute_project_pcb(_root(), grid_mm=grid_mm)
+        hub.notify("pcb_autorouted", {"segments": res["segment_count"], "vias": res["via_count"]})
+        return res
+
+    @app.get("/api/ecad/cosim")
+    def api_ecad_cosim() -> dict[str, Any]:
+        from .ecad import run_pcb_mechanical_cosim
+
+        return run_pcb_mechanical_cosim(_root())
+
     # ---------------- Physics Sim, Costed Multi-Tier BOM, Caliper Calibration & Studio Renders ----------------
     @app.get("/api/sim/run")
     def api_sim_run(load_n: float = 25.0, drop_height_m: float = 1.2, ambient_c: float = 25.0) -> dict[str, Any]:
@@ -802,6 +817,16 @@ def create_app(project_root: Path) -> FastAPI:
         root = _root()
         assembly = build_assembly(root)
         return generate_bom(assembly, root, fab_preset=preset)
+
+    @app.get("/api/suppliers/quote")
+    def api_supplier_quote(preset: str = "JLCPCB_MJF", live: bool = True) -> dict[str, Any]:
+        from .bom import generate_bom
+        from .suppliers import quote_bom_suppliers
+
+        root = _root()
+        assembly = build_assembly(root)
+        bom = generate_bom(assembly, root, fab_preset=preset)
+        return quote_bom_suppliers(bom, use_live_api=live)
 
     @app.post("/api/calibrate")
     def api_calibrate(payload: dict[str, Any]) -> dict[str, Any]:

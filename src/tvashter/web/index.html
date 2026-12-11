@@ -205,10 +205,10 @@
 
     /* Live 3D Viewport */
     .viewport-wrap { flex: 1; position: relative; overflow: hidden; }
-    #canvas3d, #sketchCanvas {
+    #canvas3dWebGL, #canvas3d, #sketchCanvas {
       position: absolute; inset: 0; width: 100%; height: 100%; display: block;
     }
-    #sketchCanvas { pointer-events: none; }
+    #canvas3dWebGL, #sketchCanvas { pointer-events: none; }
     #sketchCanvas.drawing { pointer-events: auto; cursor: crosshair; }
 
     /* Floating Overlays inside 3D */
@@ -450,6 +450,7 @@
               No clutter or fake placeholder boxes. Describe the physical product you want in Chat, and Tvashter will engineer the 3D parts, clearances, and exports live.
             </p>
             <div class="empty-ideas">
+              <button class="pill primary" id="exploreConceptsBtn">✦ Explore 3 Directions</button>
               <button class="pill" data-starter="Build a compact PETG smart air quality monitor with ESP32-S3, USB-C, and flat LiPo battery">Smart Air Monitor</button>
               <button class="pill" data-starter="Design a rugged CNC Aluminum 6061 enclosure 84mm long with 18650 battery and auto-fit clearance">Aluminum 18650 Case</button>
               <button class="pill" data-starter="Create a slim 74mm pocket sensor housing with 2.4mm walls and centered USB-C port">Slim Pocket Sensor</button>
@@ -458,6 +459,7 @@
 
           <!-- Active Interactive 3D Viewport -->
           <div class="viewport-wrap" id="viewportWrap">
+            <canvas id="canvas3dWebGL"></canvas>
             <canvas id="canvas3d"></canvas>
             <canvas id="sketchCanvas"></canvas>
 
@@ -474,6 +476,8 @@
             <div class="hud-tl">
               <div class="hud-pill-row">
                 <button class="mini-btn" id="togglePartsBtn">Parts ▾</button>
+                <button class="mini-btn primary" id="webglToggleBtn" title="Hardware WebGL2 PBR .GLB rendering">WebGL PBR</button>
+                <button class="mini-btn" id="heatmapToggleBtn" title="Overlay 3D FEA structural stress heatmap directly on GPU mesh">3D Heatmap</button>
                 <button class="mini-btn" id="wireframeBtn">Wireframe</button>
                 <button class="mini-btn" id="xrayBtn">X-Ray</button>
                 <select id="scaleRefSelect" class="compact-select" title="Real-world scale reference">
@@ -509,7 +513,7 @@
               </div>
             </div>
 
-            <!-- Bottom-Left Context-Only Part Inspector (2-4 Sliders + Material Swatches) -->
+            <!-- Bottom-Left Context-Only Part Inspector (2-4 Sliders + Material Swatches + Emboss) -->
             <div class="hud-card hud-bl" id="partInspector">
               <div class="row-between">
                 <strong id="inspectorTitle" style="font-size:12.5px;">Selected Part</strong>
@@ -517,6 +521,19 @@
               </div>
               <div class="muted" style="font-size:11px;" id="inspectorSub">—</div>
               <div id="inspectorSliders"></div>
+              <div style="margin-top:8px; font-size:11px; color:var(--text-muted);">Surface Emboss / Deboss</div>
+              <div style="display:flex; gap:4px; margin-top:4px;">
+                <input id="embossTextInput" type="text" placeholder="Logo text..." style="flex:1; min-width:70px; font-size:11px; padding:4px 6px; border-radius:6px; border:1px solid var(--border); background:var(--panel-2); color:var(--text);" />
+                <select id="embossFaceSelect" class="compact-select" style="width:62px;">
+                  <option value="top">Top</option>
+                  <option value="front">Front</option>
+                  <option value="back">Back</option>
+                  <option value="left">Left</option>
+                  <option value="right">Right</option>
+                </select>
+                <input id="embossDepthInput" type="number" step="0.2" value="0.8" style="width:48px; font-size:11px; padding:4px; border-radius:6px; border:1px solid var(--border); background:var(--panel-2); color:var(--text);" title="+mm Emboss, -mm Deboss" />
+                <button class="mini-btn primary" id="applyEmbossBtn">Apply</button>
+              </div>
               <div style="margin-top:8px; font-size:11px; color:var(--text-muted);">Material Swatches</div>
               <div class="swatch-grid" id="materialSwatches"></div>
             </div>
@@ -710,6 +727,7 @@
 
 <div class="toast" id="toast"></div>
 
+<script src="/static/tvashter-webgl.js"></script>
 <script>
 (() => {
   const S = {
@@ -719,6 +737,10 @@
     selectedPartId: null,
     rulerFirstPart: null,
     hiddenParts: new Set(),
+    webglMode: true,
+    heatmap3d: false,
+    webglRenderer: null,
+    glbSyncKey: "",
     wireframe: false,
     xray: false,
     cutaway: 0,
@@ -807,6 +829,7 @@
     renderBomTab();
     renderChecksTab();
     draw3D();
+    syncWebGLModel();
   }
 
   function renderProjectsRail() {
@@ -1373,21 +1396,23 @@
       hitBoxes.push({ part: p, minSx, maxSx, minSy, maxSy, depth: avgD / 6 });
     }
 
-    faces.sort((a, b) => (a.layer - b.layer) || (a.depth - b.depth));
-    for (const f of faces) {
-      ctx.beginPath();
-      ctx.moveTo(f.proj[0][0], f.proj[0][1]);
-      for (let i = 1; i < 4; i++) ctx.lineTo(f.proj[i][0], f.proj[i][1]);
-      ctx.closePath();
-      if (!opts.wireframe) {
-        ctx.globalAlpha = f.alpha;
-        ctx.fillStyle = f.fill;
-        ctx.fill();
+    if (!opts.overlayOnly) {
+      faces.sort((a, b) => (a.layer - b.layer) || (a.depth - b.depth));
+      for (const f of faces) {
+        ctx.beginPath();
+        ctx.moveTo(f.proj[0][0], f.proj[0][1]);
+        for (let i = 1; i < 4; i++) ctx.lineTo(f.proj[i][0], f.proj[i][1]);
+        ctx.closePath();
+        if (!opts.wireframe) {
+          ctx.globalAlpha = f.alpha;
+          ctx.fillStyle = f.fill;
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1.0;
+        ctx.strokeStyle = opts.wireframe ? f.fill : f.stroke;
+        ctx.lineWidth = f.lineWidth;
+        ctx.stroke();
       }
-      ctx.globalAlpha = 1.0;
-      ctx.strokeStyle = opts.wireframe ? f.fill : f.stroke;
-      ctx.lineWidth = f.lineWidth;
-      ctx.stroke();
     }
 
     // 4. Draw numbered 3D Pins
@@ -1438,14 +1463,48 @@
     return hitBoxes;
   }
 
+  function ensureWebGLRenderer() {
+    if (S.webglRenderer) return S.webglRenderer;
+    const glCanvas = $("canvas3dWebGL");
+    if (glCanvas && window.TvashterWebGL && window.TvashterWebGL.TvashterWebGLRenderer) {
+      S.webglRenderer = new window.TvashterWebGL.TvashterWebGLRenderer(glCanvas);
+    }
+    return S.webglRenderer;
+  }
+
+  async function syncWebGLModel(force = false) {
+    if (!S.webglMode || !S.data || S.data.is_empty || !S.data.assembly) return;
+    const renderer = ensureWebGLRenderer();
+    if (!renderer || !renderer.ready) return;
+    const asm = S.data.assembly;
+    const key = [
+      S.data.project_root,
+      asm.part_count,
+      asm.total_mass_g,
+      (asm.parts || []).map(p => p.part_id + ":" + p.color_hex + ":" + p.shape).join("|"),
+    ].join("#");
+    if (!force && key === S.glbSyncKey && renderer.gpuMeshes.length > 0) return;
+    S.glbSyncKey = key;
+    try {
+      const res = await fetch("/api/export/glb?t=" + Date.now());
+      if (!res.ok) return;
+      const buf = await res.arrayBuffer();
+      renderer.loadGLB(buf);
+      draw3D();
+    } catch (_e) {
+      // Graceful fallback to 2D canvas
+    }
+  }
+
   let lastHitBoxes = [];
   function draw3D() {
     if (!S.data || S.data.is_empty || !S.data.assembly) return;
-    lastHitBoxes = drawAssemblyOnCanvas($("canvas3d"), S.data.assembly, S.cam, {
+    const renderOpts = {
       selectedPartId: S.selectedPartId,
       hiddenParts: S.hiddenParts,
       wireframe: S.wireframe,
       xray: S.xray,
+      heatmap: S.heatmap3d,
       cutaway: S.cutaway,
       explode: S.explode,
       scaleRef: S.scaleRef,
@@ -1453,6 +1512,27 @@
       pins: (S.data && S.data.pins) || [],
       areaDrag: S.areaDrag,
       moveGhost: S.moveGhost,
+    };
+
+    const glCanvas = $("canvas3dWebGL");
+    let usedWebGL = false;
+    if (S.webglMode) {
+      const renderer = ensureWebGLRenderer();
+      if (renderer && renderer.ready) {
+        if (glCanvas) glCanvas.style.display = "block";
+        if (renderer.gpuMeshes.length > 0) {
+          usedWebGL = renderer.render(S.cam, S.data.assembly, renderOpts);
+        } else {
+          syncWebGLModel();
+        }
+      }
+    } else if (glCanvas) {
+      glCanvas.style.display = "none";
+    }
+
+    lastHitBoxes = drawAssemblyOnCanvas($("canvas3d"), S.data.assembly, S.cam, {
+      ...renderOpts,
+      overlayOnly: usedWebGL,
     });
   }
 
@@ -2027,6 +2107,54 @@
     const d = $("partsDrawer");
     d.style.display = d.style.display === "none" ? "flex" : "none";
   };
+  $("webglToggleBtn").onclick = () => {
+    S.webglMode = !S.webglMode;
+    $("webglToggleBtn").classList.toggle("primary", S.webglMode);
+    if (S.webglMode) syncWebGLModel(true);
+    draw3D();
+  };
+  $("heatmapToggleBtn").onclick = () => {
+    S.heatmap3d = !S.heatmap3d;
+    $("heatmapToggleBtn").classList.toggle("primary", S.heatmap3d);
+    if (S.heatmap3d && !S.webglMode) {
+      S.webglMode = true;
+      $("webglToggleBtn").classList.add("primary");
+      syncWebGLModel(true);
+    }
+    draw3D();
+    showToast(S.heatmap3d ? "3D Structural Stress Heatmap overlay enabled" : "3D Heatmap disabled");
+  };
+  if ($("exploreConceptsBtn")) {
+    $("exploreConceptsBtn").onclick = async () => {
+      const brief = ($("chatInput") && $("chatInput").value.trim()) || "Smart connected physical product";
+      try {
+        const res = await api("/api/concepts/explore", { method: "POST", body: JSON.stringify({ brief }) });
+        S.data = res.state;
+        renderAll();
+        showToast("Generated 3 concept directions — pick one in Chat!");
+      } catch (e) { showToast(e.message); }
+    };
+  }
+  if ($("applyEmbossBtn")) {
+    $("applyEmbossBtn").onclick = async () => {
+      if (!S.selectedPartId) { showToast("Select a 3D part first."); return; }
+      const text = ($("embossTextInput").value || "").trim();
+      if (!text) { showToast("Enter text to emboss or deboss."); return; }
+      const face = $("embossFaceSelect").value || "top";
+      const depth = parseFloat($("embossDepthInput").value || "0.8");
+      try {
+        const res = await api("/api/parts/emboss", {
+          method: "POST",
+          body: JSON.stringify({ part_id: S.selectedPartId, face, text, depth_mm: depth }),
+        });
+        S.data = res.state;
+        $("embossTextInput").value = "";
+        S.glbSyncKey = "";
+        renderAll();
+        showToast(`${depth >= 0 ? "Embossed" : "Debossed"} "${text}" on ${S.selectedPartId} (${face})`);
+      } catch (e) { showToast(e.message); }
+    };
+  }
   $("wireframeBtn").onclick = () => { S.wireframe = !S.wireframe; $("wireframeBtn").classList.toggle("primary", S.wireframe); draw3D(); };
   $("xrayBtn").onclick = () => { S.xray = !S.xray; $("xrayBtn").classList.toggle("primary", S.xray); draw3D(); };
   $("scaleRefSelect").onchange = (e) => { S.scaleRef = e.target.value; draw3D(); };
@@ -2037,10 +2165,14 @@
   $("pencilClearBtn").onclick = () => { S.sketchStrokes = []; redrawSketch(); };
   $("pencilDoneBtn").onclick = () => setTool("select");
   $("pencilAttachBtn").onclick = async () => {
-    // Composite 3D canvas + sketch strokes into a single PNG for AI agent vision
+    // Composite WebGL PBR canvas + 2D HUD canvas + sketch strokes into a single PNG for AI agent vision
     const out = document.createElement("canvas");
     out.width = sketchCanvas.width; out.height = sketchCanvas.height;
     const octx = out.getContext("2d");
+    const glCanvas = $("canvas3dWebGL");
+    if (S.webglMode && glCanvas && glCanvas.width > 0 && glCanvas.height > 0) {
+      octx.drawImage(glCanvas, 0, 0, out.width, out.height);
+    }
     octx.drawImage(canvas3d, 0, 0, out.width, out.height);
     octx.drawImage(sketchCanvas, 0, 0);
     const dataUrl = out.toDataURL("image/png");

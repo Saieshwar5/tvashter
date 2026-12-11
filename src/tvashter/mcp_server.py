@@ -103,6 +103,34 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "tvashter_library_search",
+        "description": "Search Tvashter's Verified Real-World Parts Library (screws, brass inserts, batteries, USB-C, OLED, ESP32-S3, sensors, servos, bearings, NEMA17, drone motors) for exact millimeter specs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "default": "", "description": "Keyword search (e.g. '18650', 'servo', 'm3 insert')"},
+                "category": {"type": "string", "description": "Optional filter (fastener, power, port, electronics, actuator, bearing)"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_dfm_check",
+        "description": "Run Manufacturing & Slicer DFM verification (overhangs, bed fit, wall limits, screwdriver access, CNC fillets, fab cost) for DEFAULT_FDM, JLCPCB_SLA, JLCPCB_MJF, PCBWAY_FDM, or XOMETRY_CNC_3AXIS.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "preset": {"type": "string", "default": "DEFAULT_FDM"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_export_step",
+        "description": "Export the full compiled 3D assembly in ISO 10303-21 AP214 .step format for FreeCAD, Fusion, SolidWorks, or CNC manufacturing.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 
@@ -187,6 +215,29 @@ class TvashterMCPHandler:
                 pin_id=str(args["pin_id"]),
                 resolution_note=str(args.get("resolution_note", "")),
             )
+
+        if name == "tvashter_library_search":
+            from .library import search_parts
+
+            matches = search_parts(query=str(args.get("query", "")), category=args.get("category"))
+            return {"count": len(matches), "parts": matches}
+
+        if name == "tvashter_dfm_check":
+            from .engine import run_dfm_analysis
+
+            assembly = build_assembly(self.project_root)
+            return run_dfm_analysis(assembly, self.project_root, preset=str(args.get("preset", "DEFAULT_FDM")))
+
+        if name == "tvashter_export_step":
+            from .engine import write_step
+
+            assembly = build_assembly(self.project_root)
+            out = write_step(assembly, self.project_root / ".tvashter" / "build" / "assembly.step")
+            return {
+                "step_path": str(out.relative_to(self.project_root)),
+                "absolute_path": str(out.resolve()),
+                "bytes": out.stat().st_size,
+            }
 
         raise KeyError(f"Unknown tool: {name}")
 

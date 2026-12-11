@@ -59,9 +59,83 @@ def init_project(
         },
     )
 
-    dump_yaml_file(
-        root / "specs" / "requirements.yaml",
-        {
+    # Tailored requirements & parameters per physical product domain template
+    if template == "desk-lamp" and not empty_workspace:
+        req_payload = {
+            "requirements": {
+                "max_mass_g": 1200.0,
+                "min_wall_thickness_mm": 1.8,
+                "min_internal_clearance_mm": 1.0,
+                "max_port_misalignment_mm": 0.5,
+                "max_envelope_mm": {"length_x": 180.0, "depth_y": 180.0, "height_z": 320.0},
+            }
+        }
+        param_payload = {
+            "parameters": {
+                "base_diameter_mm": {"value": 110.0, "min": 80.0, "max": 160.0, "step": 2.0, "unit": "mm", "label": "Base Diameter", "locked_by_human": False},
+                "base_height_mm": {"value": 22.0, "min": 14.0, "max": 40.0, "step": 1.0, "unit": "mm", "label": "Base Height", "locked_by_human": False},
+                "stem_height_mm": {"value": 165.0, "min": 100.0, "max": 240.0, "step": 5.0, "unit": "mm", "label": "Stem Height", "locked_by_human": False},
+                "shade_diameter_mm": {"value": 125.0, "min": 80.0, "max": 170.0, "step": 5.0, "unit": "mm", "label": "Shade Diameter", "locked_by_human": False},
+                "shade_height_mm": {"value": 78.0, "min": 50.0, "max": 120.0, "step": 2.0, "unit": "mm", "label": "Shade Height", "locked_by_human": False},
+                "wall_thickness_mm": {"value": 3.0, "min": 1.8, "max": 6.0, "step": 0.2, "unit": "mm", "label": "Wall Thickness", "locked_by_human": False},
+            }
+        }
+    elif template == "mini-drone-frame" and not empty_workspace:
+        req_payload = {
+            "requirements": {
+                "max_mass_g": 260.0,
+                "min_wall_thickness_mm": 2.0,
+                "min_internal_clearance_mm": 1.0,
+                "max_port_misalignment_mm": 0.5,
+                "max_envelope_mm": {"length_x": 200.0, "depth_y": 200.0, "height_z": 65.0},
+            }
+        }
+        param_payload = {
+            "parameters": {
+                "arm_span_mm": {"value": 150.0, "min": 110.0, "max": 195.0, "step": 5.0, "unit": "mm", "label": "Motor Arm Span", "locked_by_human": False},
+                "body_length_mm": {"value": 56.0, "min": 42.0, "max": 80.0, "step": 2.0, "unit": "mm", "label": "Body Length", "locked_by_human": False},
+                "body_width_mm": {"value": 40.0, "min": 32.0, "max": 58.0, "step": 2.0, "unit": "mm", "label": "Body Width", "locked_by_human": False},
+                "wall_thickness_mm": {"value": 3.5, "min": 2.0, "max": 6.0, "step": 0.5, "unit": "mm", "label": "Frame Plate Thickness", "locked_by_human": False},
+            }
+        }
+    elif template == "robot-arm-link" and not empty_workspace:
+        req_payload = {
+            "requirements": {
+                "max_mass_g": 450.0,
+                "min_wall_thickness_mm": 2.0,
+                "min_internal_clearance_mm": 1.0,
+                "max_port_misalignment_mm": 0.5,
+                "max_envelope_mm": {"length_x": 240.0, "depth_y": 120.0, "height_z": 150.0},
+            }
+        }
+        param_payload = {
+            "parameters": {
+                "link_length_mm": {"value": 130.0, "min": 80.0, "max": 180.0, "step": 5.0, "unit": "mm", "label": "Arm Link Length", "locked_by_human": False},
+                "base_diameter_mm": {"value": 82.0, "min": 60.0, "max": 110.0, "step": 2.0, "unit": "mm", "label": "Base Pedestal Diameter", "locked_by_human": False},
+                "wall_thickness_mm": {"value": 4.0, "min": 2.0, "max": 8.0, "step": 0.5, "unit": "mm", "label": "Structural Wall", "locked_by_human": False},
+            }
+        }
+    elif template == "cnc-bracket" and not empty_workspace:
+        req_payload = {
+            "requirements": {
+                "max_mass_g": 600.0,
+                "min_wall_thickness_mm": 3.0,
+                "min_internal_clearance_mm": 0.5,
+                "max_port_misalignment_mm": 0.2,
+                "max_envelope_mm": {"length_x": 120.0, "depth_y": 120.0, "height_z": 100.0},
+            }
+        }
+        param_payload = {
+            "parameters": {
+                "bracket_width_mm": {"value": 62.0, "min": 50.0, "max": 100.0, "step": 2.0, "unit": "mm", "label": "Bracket Width", "locked_by_human": False},
+                "bracket_depth_mm": {"value": 64.0, "min": 54.0, "max": 100.0, "step": 2.0, "unit": "mm", "label": "Bracket Depth", "locked_by_human": False},
+                "bracket_height_mm": {"value": 58.0, "min": 50.0, "max": 90.0, "step": 2.0, "unit": "mm", "label": "Bracket Height", "locked_by_human": False},
+                "wall_thickness_mm": {"value": 6.0, "min": 3.0, "max": 12.0, "step": 0.5, "unit": "mm", "label": "Plate Thickness", "locked_by_human": False},
+                "fillet_radius_mm": {"value": 3.0, "min": 1.5, "max": 8.0, "step": 0.5, "unit": "mm", "label": "CNC Fillet Radius", "locked_by_human": False},
+            }
+        }
+    else:
+        req_payload = {
             "requirements": {
                 "max_mass_g": 140.0,
                 "min_wall_thickness_mm": 1.4,
@@ -73,12 +147,8 @@ def init_project(
                     "height_z": 36.0,
                 },
             }
-        },
-    )
-
-    dump_yaml_file(
-        root / "specs" / "params.yaml",
-        {
+        }
+        param_payload = {
             "parameters": {
                 "case_length_mm": {
                     "value": 78.0,
@@ -147,8 +217,10 @@ def init_project(
                     "locked_by_human": False,
                 },
             }
-        },
-    )
+        }
+
+    dump_yaml_file(root / "specs" / "requirements.yaml", req_payload)
+    dump_yaml_file(root / "specs" / "params.yaml", param_payload)
 
     dump_yaml_file(
         root / "specs" / "interfaces.yaml",
@@ -180,11 +252,12 @@ def init_project(
         },
     )
 
+    active_tpl = "smart-enclosure" if empty_workspace else template
     (root / "mech" / "assembly.py").write_text(
         '"""Parametric mechanical assembly recipe.\n'
         "\n"
         "Customize ``build_parts(params, locks, interfaces)`` to add bosses, vents,\n"
-        "hinges, or custom components — Tvashter rebuilds GLB, STL, PNG renders,\n"
+        "hinges, or custom components — Tvashter rebuilds GLB, STL, STEP, PNG renders,\n"
         "and Hardware CI checks automatically on every edit.\n"
         '"""\n'
         "\n"
@@ -192,7 +265,7 @@ def init_project(
         "\n"
         "from typing import Any\n"
         "\n"
-        "from tvashter.engine.geometry import default_enclosure_parts\n"
+        "from tvashter.engine.geometry import build_parts_for_template\n"
         "from tvashter.schema import Box3D\n"
         "\n"
         "\n"
@@ -201,7 +274,7 @@ def init_project(
         "    locks: dict[str, bool],\n"
         "    interfaces: dict[str, Any],\n"
         ") -> list[Box3D]:\n"
-        "    parts, _ = default_enclosure_parts(params, locks, interfaces)\n"
+        f"    parts, _ = build_parts_for_template({active_tpl!r}, params, locks, interfaces)\n"
         "    return parts\n",
         encoding="utf-8",
     )

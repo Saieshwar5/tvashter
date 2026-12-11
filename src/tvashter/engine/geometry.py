@@ -356,8 +356,35 @@ def apply_part_materials(parts: list[Box3D], project_root: Path) -> None:
                 part.material_name = str(ov["label"])
 
 
+def build_parts_for_template(
+    template: str,
+    params: dict[str, Any],
+    locks: dict[str, bool],
+    interfaces: dict[str, Any],
+) -> tuple[list[Box3D], list[str]]:
+    """Build parametric solids for any of the 5 built-in universal product templates."""
+    from .shapes import (
+        build_cnc_bracket_parts,
+        build_desk_lamp_parts,
+        build_mini_drone_parts,
+        build_robot_arm_parts,
+    )
+
+    if template == "desk-lamp":
+        return build_desk_lamp_parts(params, locks), []
+    if template == "mini-drone-frame":
+        return build_mini_drone_parts(params, locks), []
+    if template == "robot-arm-link":
+        return build_robot_arm_parts(params, locks), []
+    if template == "cnc-bracket":
+        return build_cnc_bracket_parts(params, locks), []
+    return default_enclosure_parts(params, locks, interfaces)
+
+
 def build_assembly(project_root: Path) -> Assembly:
     """Compile the physical assembly for a Tvashter project directory."""
+    from .importers import load_imported_reference_parts
+
     manifest = load_yaml_file(project_root / "tvashter.yaml")
     params_doc = load_yaml_file(project_root / "specs" / "params.yaml")
     interfaces_doc = load_yaml_file(project_root / "specs" / "interfaces.yaml")
@@ -366,7 +393,8 @@ def build_assembly(project_root: Path) -> Assembly:
     warnings: list[str] = []
     project_meta = manifest.get("project", {}) if isinstance(manifest, dict) else {}
     project_name = str(project_meta.get("name", project_root.name))
-    backend = "build123d+tvashter-solid" if _has_build123d() else "tvashter-solid-v0.2"
+    template = str(project_meta.get("template", "smart-enclosure"))
+    backend = "build123d+tvashter-solid" if _has_build123d() else "tvashter-solid-v0.3"
 
     # Respect empty-workspace mode: stay cleanly blank until the first build/chat prompt
     if project_meta.get("built") is False:
@@ -392,8 +420,15 @@ def build_assembly(project_root: Path) -> Assembly:
                 parts = module.build_parts(params, locks, interfaces_doc)
 
     if parts is None:
-        parts, default_warnings = default_enclosure_parts(params, locks, interfaces_doc)
+        parts, default_warnings = build_parts_for_template(template, params, locks, interfaces_doc)
         warnings.extend(default_warnings)
+
+    # Append any uploaded external STL / OBJ / STEP reference models (locked by human)
+    imported_refs = load_imported_reference_parts(project_root)
+    existing_ids = {p.part_id for p in parts}
+    for ref in imported_refs:
+        if ref.part_id not in existing_ids:
+            parts.append(ref)
 
     apply_part_materials(parts, project_root)
 

@@ -1,97 +1,135 @@
-# Tvashter — Master Product & Architecture Plan
+# 03 — Tvashter: Complete System & Engine Architecture
 
-**Tagline:** *Where humans and AI agents shape real-world physical products together — locally on Linux.*  
-**Repository:** https://github.com/Saieshwar5/tvashter  
-**Core Stack:** Python + TypeScript + Open-Source Linux Engineering Tools + Pluggable AI CLIs (`claude`, `codex`, `agy`)
-
----
-
-## 1. Vision & Meaning
-
-Named after **Tvashtar**, the ancient Vedic divine craftsman and shaper of physical forms, **Tvashter** is a local-first Linux studio for designing, verifying, and manufacturing real physical products through tight collaboration between **humans** and **AI CLI agents**.
-
-### The Core Philosophy: "Workshop on Linux, Frontier Brains on Demand"
-- **No heavy local LLM GPUs required.** Tvashter does not rebuild an LLM runtime. Instead, it connects seamlessly to **Claude Code CLI (`claude`)**, **OpenAI Codex CLI (`codex`)**, and **Antigravity CLI (`agy`)** using your existing accounts and frontier multimodal models.
-- **100% local, open engineering engines.** Every 3D geometry build, collision check, circuit export, 3D print slice, and stress simulation runs natively on your Linux machine with zero proprietary cloud CAD lock-in.
-- **Hardware-as-Code + Hands-On Visual Craft.** Every product lives in a normal Git repository of clean, readable parametric files (`params.yaml`, `interfaces.yaml`, Python CAD recipes, KiCad schematics). Humans design visually (dragging sliders, clicking 3D faces, placing real parts, opening Blender/FreeCAD/KiCad anytime), while AI agents read those exact files, inspect rendered photos, and run deterministic physical tests.
+**Core Principle:** **Engine-First, Headless-Capable, Local-First Linux Architecture.**  
+The Studio UI is simply one client of the core `tvashterd` engine—meaning the exact same physical design, verification, rendering, and delivery pipelines power:
+1. Your local Linux Studio Desktop/Web App today.
+2. Pluggable local AI CLIs (**Claude CLI**, **Codex CLI**, **Antigravity CLI**) over **stdio MCP**.
+3. External AI agents and your future **AI Organization Control System** over **Streamable HTTP MCP** with scoped access tokens.
 
 ---
 
-## 2. How Humans & AI Agents Collaborate (The 5 Toolboxes)
+## 1. High-Level System Architecture
 
-1. **Idea & Sketch Pad**
-   - *Human:* Freehand concept sketches, reference photos, plain-English goals (size, weight, budget).
-   - *Agent:* Turns rough sketches into editable parametric 3D starting models and generates 3–4 visual variants side by side.
-2. **Hands-On 3D Building**
-   - *Human:* Push/pull handles, live `params.yaml` sliders, drag-and-drop real parts shelf (M2/M3 screws, heat-set inserts, USB-C ports, batteries, switches), cutaway X-ray slice plane, digital calipers, and one-click "Open in FreeCAD / Blender".
-   - *Agent:* Mirrors fasteners, generates mounting standoffs & vent grids, watches live as a "physics spellchecker" catching clearances/collisions, and keeps manual edits clean in code.
-3. **Electronics & Inside-Outside Co-Design**
-   - *Human:* Visual functional block canvas + interactive PCB component placement + one-click "Open in KiCad".
-   - *Agent:* Reads real local PDF datasheets (never guessing pinouts), updates KiCad/`atopile` schematics, exports 3D `pcb.step` directly into the mechanical shell, and keeps buttons/ports aligned between case and board.
-4. **Virtual Test Bench (Hardware CI)**
-   - *Human:* One-click physical checks (collisions, 3D printability, structural/thermal heatmaps).
-   - *Agent:* Diagnoses failures in plain English and proposes concrete, previewable fixes with 3D green/red diffs.
-5. **Real-World Workshop Bridge**
-   - *Human:* One-click exports (3D print `.3mf`/G-code, CNC `.step`/`.dxf`, PCB Gerber/BOM zips) + physical prototype measurement log after holding the printed part.
-   - *Agent:* Learns real machine quirks (e.g., printer hole shrinkage stored in `lab/workshop_profiles.yaml`) and translates feel feedback ("grip feels boxy", "lid snaps too tight") into exact geometry updates.
-
-### Three Collaboration Guardrails
-- **Human Lock Pins:** Humans can lock outer surfaces or key dimensions so agents optimize internal mechanics without ruining aesthetic design.
-- **3D Suggested Edits:** Agents work in isolated Git worktrees and submit green/red 3D diffs for human Accept / Tweak / Reject.
-- **One Shared Source of Truth:** Moving a UI slider and an agent editing code mutate the exact same `params.yaml` / recipe files.
+```text
++---------------------------------------------------------------------------------+
+|                         CLIENTS & EXTERNAL CALLERS                              |
+|                                                                                 |
+|  [ Tvashter Local Web UI / Tauri Desktop ]    [ External AI Org Control System ]|
+|  (React + TypeScript + Three.js + WS)         (PM / Supply Chain / Marketing)   |
++---------------------+-------------------------------------------+---------------+
+                      | Local HTTP + WebSocket (127.0.0.1)        | Opt-in HTTPS
+                      |                                           | Streamable MCP
+                      v                                           v
++---------------------------------------------------------------------------------+
+|                      TVASHTER CORE ENGINE (`tvashterd`)                         |
+|                       Python 3.12 + FastAPI + asyncio                           |
+|                                                                                 |
+|  1. Project & Git Manager       Multi-project registry, auto snapshots, worktrees
+|  2. Hardware Build DAG          Incremental cross-domain rebuilds (ECAD -> MCAD) |
+|  3. Unified MCP Gateway         ONE curated tool surface (stdio + Streamable HTTP)
+|  4. CLI Harness Controller      T3-Code-style provider detection, install, login,|
+|                                 handoff briefs, Safe Auto-Work, effort tiers     |
+|  5. Job & Autonomy Engine       Co-Pilot / Milestone Gates / Full Auto state     |
+|  6. Scoped Auth & Audit         Read-Only / Builder / Admin API tokens           |
+|  7. Composable Delivery API     Packs full bundle OR any custom requested subset |
++-----------+---------------------------------------------------------+-----------+
+            |                                                         |
+            | stdio MCP + Skills + Handoff Briefs                     | Hybrid Runner
+            v                                                         v
++-----------------------------+                         +-------------------------+
+|   PLUGGABLE FRONTIER CLIs   |                         |  LINUX HARDWARE WORKERS |
+|  (User's own subscriptions) |                         |  (Native Arch/uv OR     |
+|                             |                         |   Podman/Docker images) |
+|  - Claude Code (`claude`)   |                         |  - MCAD: build123d /    |
+|  - OpenAI Codex (`codex`)   |                         |    CadQuery / FreeCAD   |
+|  - Antigravity (`agy`)      |                         |  - ECAD: KiCad / atopile|
+|                             |                         |    KiBot / ngspice      |
+|  Auto-synced configs, rules,|                         |  - CAM: OrcaSlicer CLI  |
+|  design preferences & skills|                         |  - CAE: Gmsh / CalculiX |
+|                             |                         |    Elmer / OpenFOAM     |
+|                             |                         |  - Render: VTK / Blender|
+|                             |                         |  - Data: SQLite FTS5    |
+|                             |                         |    Datasheets + InvenTree
++-----------------------------+                         +-------------------------+
+```
 
 ---
 
-## 3. System Architecture (4 Clean Layers)
+## 2. Technology Stack (Only 2 Main Languages to Build Tvashter)
 
-1. **Layer 1 — Studio Workbench UI (`apps/studio-web`, TypeScript + React + Three.js + xterm.js)**
-   - Live auto-reloading 3D assembly viewport with cutaway plane, face-click spatial pins, parameter sliders, 3D visual diff mode, Hardware CI pass/fail strip, and `tmux`-backed embedded terminal tabs for `claude`, `codex`, and `agy`.
-2. **Layer 2 — Studio Core Daemon & Unified MCP Hub (`packages/tvashter`, Python + FastAPI + FastMCP)**
-   - Watches project files, runs incremental Hardware DAG builds, exposes **ONE curated local MCP server** (10–15 high-level tools instead of 100 noisy primitives), auto-syncs CLI configs (`.mcp.json`, `.codex/config.toml`, `.agents/mcp_config.json`, `AGENTS.md`, `CLAUDE.md`, `SKILL.md`), and manages isolated Git worktrees for multi-agent parallel variants.
-3. **Layer 3 — Pluggable AI CLIs & Sandboxed Engineering Workers**
-   - **AI CLIs:** `claude`, `codex`, `agy` — both interactive (embedded `tmux` PTY tabs) and headless background runs (parallel variant exploration + cross-agent independent review).
-   - **Local Linux Workers (Podman/Docker or Nix):**
-     - MCAD: `build123d` / `CadQuery` / `FreeCAD 1.0+`
-     - Headless Rendering: `PyVista/VTK` / `Blender` (automatic 6-angle + cutaway PNGs so agents have eyes!)
-     - CAM / Slicing: `OrcaSlicer` / `PrusaSlicer` CLI, `FreeCAD CAM`
-     - ECAD: `KiCad` (`kicad-cli`), `atopile` / `tscircuit`, `ngspice`, `KiBot`
-     - CAE Simulation: `Gmsh` + `CalculiX` / `Elmer` / `OpenFOAM` / `MuJoCo`
-     - PLM / BOM: `InvenTree` / `Part-DB` + local SQLite PDF datasheet index
-4. **Layer 4 — Canonical Product Repository (Git Monorepo)**
-   - Standard layout: `tvashter.yaml`, `specs/` (`requirements.yaml`, `params.yaml`, `interfaces.yaml`), `mech/`, `elec/`, `fw/`, `sim/`, `tests/` (`pytest` Hardware CI), `lab/`, and `.tvashter/` build cache.
-
----
-
-## 4. Programming Languages
-
-| Role | Language | Why |
+| Layer | Language & Key Libraries | Rationale |
 |---|---|---|
-| Studio Daemon, MCP Server, 3D Recipes, Hardware CI Tests | **Python** | Native API for OpenCascade/`build123d`, FreeCAD, Blender, KiCad, Gmsh, pytest; frontier AI CLIs write Python accurately. |
-| Studio Workbench UI, 3D Viewport, Embedded Terminals | **TypeScript (+ React / Three.js / xterm.js)** | Best ecosystem for fast interactive 3D visuals on Linux; easily wrapped in Tauri later. |
-| Shared Specs, Parameters, Interfaces & Agent Handbooks | **YAML / JSON / Markdown** | Clean, human- and AI-readable single source of truth. |
-| Native Math Engines (Used Under the Hood) | **C / C++ / Rust** | Already inside OpenCascade, KiCad, OrcaSlicer, CalculiX — driven from Python without writing C++. |
+| **Core Engine (`tvashterd`), MCP Gateway, CAD Recipes & Hardware CI** | **Python 3.12** (`FastAPI`, `uvicorn`, `watchfiles`, `pytest`, `Pillow`, `sqlite3`, `build123d`) | Native scripting language for OpenCascade, FreeCAD, KiCad, Blender, Gmsh; frontier AI CLIs write Python with top accuracy. |
+| **Studio Frontend UI** | **TypeScript + React + Three.js** (`@react-three/fiber` + `xterm.js`), wrapped later in **Tauri** | Lightweight, high-FPS interactive 3D PBR shading, raycast face picking, freehand drawing overlay, zero Electron RAM bloat. |
+| **Shared Product Contracts** | **YAML + JSON + Markdown** | Plain-text, Git-diffable truth (`tvashter.yaml`, `params.yaml`, `requirements.yaml`, `interfaces.yaml`). Always **metric (`mm`, `g`, `°C`) internally**. |
+| **Heavy Underlying Solvers** | **C / C++ / Rust** *(used via CLI/Python, never written manually)* | Raw native speed from OpenCascade, KiCad, OrcaSlicer, CalculiX, OpenFOAM, and Blender. |
 
 ---
 
-## 5. Phased Roadmap
+## 3. Canonical Product Repository Schema (Git-Backed Truth)
 
-### Phase 1 — Core Mechanical Loop + Unified CLI Integration (v0.1, Weeks 1–2)
-- Build the `tvashter` Python CLI (`init`, `build`, `render`, `verify`, `sync-agents`, `mcp`, `dev`).
-- Canonical product project template (`specs/params.yaml`, `specs/requirements.yaml`, `specs/interfaces.yaml`, parametric 3D assembly, `pytest` Hardware CI checks).
-- Deterministic geometry engine with automatic exports (`.step`, `.glb`, `assembly.meta.json` with face/part metadata) + offscreen 6-angle/cutaway PNG renderer.
-- Unified local MCP server (`tvashter mcp`) + automatic config generation for **Claude CLI**, **Codex CLI**, and **Antigravity CLI** (`CLAUDE.md`, `AGENTS.md`, `.mcp.json`, `.codex/config.toml`, `.agents/mcp_config.json`, domain `SKILL.md` playbooks).
+Every product built in Tvashter is a standalone local Git repository synced cleanly to GitHub:
 
-### Phase 2 — Interactive Visual Studio Workbench UI (v0.2, Weeks 3–4)
-- Local web app served by `tvashter dev` (React + TypeScript + Three.js + WebSocket live reload).
-- Live 3D assembly viewer with cutaway slider, face/part click-to-pin (`pin_XXX.json` + camera snapshot), and live `params.yaml` sliders.
-- Bottom Hardware CI pass/fail dashboard + right-hand `tmux`-backed `xterm.js` terminal tabs for `claude`, `codex`, and `agy` with one-click **"Send Pin to Agent"**.
+```text
+my-product/
+├── tvashter.yaml                 # Project manifest, active domain workers, autonomy defaults
+├── AGENTS.md / CLAUDE.md / GEMINI.md   # Auto-synced handbook + user's global & project Design Rules
+├── .mcp.json / .codex/config.toml / .agents/mcp_config.json  # Auto-wired to local Tvashter MCP
+├── specs/
+│   ├── requirements.yaml         # Envelope limits, mass budget, min wall, clearance, target cost
+│   ├── params.yaml               # Shared named parameters + min/max bounds + locked_by_human flags
+│   └── interfaces.yaml           # Mechanical <-> Electrical contract (PCB outline, holes, port XYZ)
+├── mech/
+│   ├── assembly.py               # Parametric B-rep recipe (build123d / CadQuery / custom parts)
+│   └── imports/                  # Drag-and-dropped vendor .STEP / .STL / .GLB reference models
+├── elec/
+│   ├── block_diagram.yaml        # Plain-English approved system block map
+│   ├── main.ato / kicad/         # atopile & KiCad schematic/PCB files (plain-text S-expressions)
+│   └── datasheets/               # Local PDF datasheets indexed into SQLite FTS5
+├── fw/                           # Embedded MCU firmware (ESP32 / RP2040 / STM32) sharing pin map
+├── sim/                          # Gmsh + CalculiX / Elmer / OpenFOAM simulation definitions
+├── tests/
+│   └── test_hardware_ci.py       # Deterministic pytest physical verification suite
+├── lab/
+│   └── workshop_profiles.yaml    # Online fab tolerances (JLCPCB/PCBWay/SLA/SLS/CNC) & printer offsets
+└── .tvashter/                    # Local gitignored cache: build/ (.glb/.stl/.step/meta.json),
+                                  # renders/ (.png), pins/ (.json + snapshots), worktrees/, state.db
+```
 
-### Phase 3 — Mechatronics Co-Design & Printability (v0.3, Month 2)
-- Integrate **OrcaSlicer CLI** worker (print time, overhang warnings, support volume %).
-- Integrate **KiCad (`kicad-cli`) + `atopile` + `KiBot`** worker exporting `elec/out/pcb.step` directly into mechanical collision checks.
-- Local SQLite FTS5 PDF datasheet search (`tvashter_datasheet_search`) + verified standard hardware library (M2/M3 fasteners, heat-set inserts, USB-C, batteries).
+---
 
-### Phase 4 — Parallel Variants, Physics & Real Workshop Loop (v0.4+, Month 3+)
-- Git Worktree multi-agent variant exploration + 3D green/red visual diff viewer.
-- **Gmsh + CalculiX** structural/thermal FEA worker + **Blender** headless CMF renders + **InvenTree** BOM sync.
-- Physical prototype build log & machine calibration (`lab/workshop_profiles.yaml`) + optional **Tauri** native Linux desktop packaging.
+## 4. Unified MCP Tool Surface (`stdio` + `Streamable HTTP`)
+
+Instead of exposing 100 noisy low-level CAD functions (which waste 40K+ tokens per turn), Tvashter exposes **one lean, high-leverage MCP tool catalog** shared by local CLIs and remote AI Organization agents:
+
+| Tool | Role | Scope Required |
+|---|---|---|
+| `tvashter_status` | Project summary, params/locks, latest Hardware CI, open pins, available artifacts | `Read-Only` |
+| `tvashter_get_pins` | Reads numbered human pins, Pencil-annotated screenshots, Move Ghosts & 3D coordinates | `Read-Only` |
+| `tvashter_measure` | Exact millimeter clearance, wall thickness, bounding box, mass, or collision volume | `Read-Only` |
+| `tvashter_library_search` | Searches Verified Parts Library (`.STEP` components) & local SQLite PDF datasheets | `Read-Only` |
+| `tvashter_deliver` | Composable delivery packager — exports full bundle OR any custom artifact list requested | `Read-Only` |
+| `tvashter_build` | Runs incremental Hardware DAG (ECAD → `pcb.step` → MCAD → `.STEP`/`.GLB`/`.STL`/`meta.json`) | `Builder` |
+| `tvashter_verify` | Runs deterministic Hardware CI (collisions, clearances, wall strength, OrcaSlicer, ERC/DRC) | `Builder` |
+| `tvashter_render` | Captures `iso`, `cutaway`, `front`, `top`, or any custom camera angle/zoom PNG for agent eyes | `Builder` |
+| `tvashter_simulate` | Runs bounded structural (`CalculiX`) or thermal (`Elmer`/`OpenFOAM`) check + heatmap render | `Builder` |
+| `tvashter_update_params` | Edits unlocked parameters in `params.yaml` (hard-blocks `locked_by_human: true`!) | `Builder` |
+| `tvashter_resolve_pin` | Marks human spatial pin resolved with verified before/after metrics | `Builder` |
+| `tvashter_manage_locks` | Unlocks/locks human parameters or adjusts autonomy approval gates | `Admin` |
+
+---
+
+## 5. Multi-CLI Orchestration & Safety Design
+
+### T3-Code-Style Provider Harness (`Settings → Providers`)
+- Auto-detects `claude`, `codex`, and `agy` on `$PATH` (or custom configured binary path) and checks live sign-in status.
+- Supports **1-click Install** and **1-click Official Sign-In** without manual terminal config hacking.
+- Maps the UI's simple **`[Fast | Balanced | Deep]`** effort selector cleanly to each CLI's native model/reasoning flags.
+- **Automatic Handoff Brief:** When the user switches CLIs inside a project's single continuous chat, `tvashterd` generates a concise handoff packet (recent design decisions + active params/locks + latest Hardware CI + latest cutaway render PNG) so the newly active CLI resumes seamlessly.
+- **Self-Fix Loop:** Agents automatically iterate up to **3 retries** (`build → verify → inspect render → fix`) before pausing to present a clear plain-English trade-off card to the user.
+- **Second Opinion Audit:** 1-click invocation of an alternate CLI in read-only audit mode to critique geometry, clearances, ergonomics, and manufacturability.
+
+### Hybrid Linux Execution & Sandboxing (Arch-First, Universal Linux)
+- **Local Laptop Mode:** Runs fast native Arch/Linux binaries (`freecad`, `kicad-cli`, `orca-slicer`, `blender`, `gmsh`, `ccx`) and `uv`-isolated Python (`build123d`) directly inside the active project folder (or isolated Git worktree) with strict path checks and execution timeouts. `tvashter doctor` reports installed/missing optional workers cleanly.
+- **Remote / AI Organization Mode:** Runs behind opt-in HTTPS / Tailscale with **scoped Bearer API tokens** (`Read-Only`, `Builder`, `Admin`), multi-project concurrency, and full **rootless Podman/Docker container isolation** per engineering worker job.
+- **3 Autonomy Modes per Task:** `Co-Pilot` (hands-on), `Milestone Gates` (pause/approve at Concept → Fit → Export), and `Full Auto` (run end-to-end until all Hardware CI tests pass).

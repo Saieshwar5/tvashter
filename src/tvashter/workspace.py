@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents.sync import sync_agent_configs
+from .registry import register_project
 from .yaml_io import dump_yaml_file, load_yaml_file
 
 
@@ -20,7 +21,12 @@ def find_project_root(start: Path | None = None) -> Path:
     )
 
 
-def init_project(target_dir: Path, name: str | None = None) -> dict[str, Any]:
+def init_project(
+    target_dir: Path,
+    name: str | None = None,
+    template: str = "smart-enclosure",
+    empty_workspace: bool = False,
+) -> dict[str, Any]:
     """Scaffold a complete, runnable Tvashter physical product workspace."""
     root = target_dir.resolve()
     project_name = name or root.name
@@ -28,22 +34,25 @@ def init_project(target_dir: Path, name: str | None = None) -> dict[str, Any]:
     for rel in (
         "specs",
         "mech",
+        "mech/imports",
         "elec/datasheets",
         "tests",
         "lab",
         ".tvashter/build",
         ".tvashter/renders",
         ".tvashter/pins",
+        ".tvashter/snapshots",
     ):
         (root / rel).mkdir(parents=True, exist_ok=True)
 
     dump_yaml_file(
         root / "tvashter.yaml",
         {
-            "version": "0.1",
+            "version": "0.2",
             "project": {
                 "name": project_name,
-                "template": "smart-enclosure",
+                "template": "empty" if empty_workspace else template,
+                "built": not empty_workspace,
                 "units": "mm",
             },
             "agents": ["claude", "codex", "antigravity"],
@@ -214,8 +223,15 @@ def init_project(target_dir: Path, name: str | None = None) -> dict[str, Any]:
         encoding="utf-8",
     )
 
+    dump_yaml_file(root / "specs" / "design_rules.yaml", {"rules": []})
     synced = sync_agent_configs(root)
-    return {"root": str(root), "project_name": project_name, "synced_agents": synced}
+    register_project(root, name=project_name, template="empty" if empty_workspace else template)
+    return {
+        "root": str(root),
+        "project_name": project_name,
+        "empty_workspace": empty_workspace,
+        "synced_agents": synced,
+    }
 
 
 def update_params(

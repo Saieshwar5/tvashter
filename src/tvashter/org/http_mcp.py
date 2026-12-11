@@ -54,6 +54,7 @@ TOOL_REQUIRED_SCOPE: dict[str, str] = {
     "tvashter_ecad_autoroute": "builder",
     "tvashter_ecad_build": "builder",
     "tvashter_ecad_roundtrip": "builder",
+    "tvashter_autonomous_design": "builder",
     "tvashter_generate_firmware": "builder",
     "tvashter_calibrate": "builder",
     "tvashter_org_create_project": "builder",

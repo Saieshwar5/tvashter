@@ -1307,6 +1307,36 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
         hub.notify("ecad_roundtrip_synced", {"moved": len(res["moved_components"]), "board_changed": res["board_size_changed"]})
         return {"sync": res, "state": snap}
 
+    # ---------------- v1.9 Autonomous AI Design-Simulate-Repair Loop ----------------
+    @app.post("/api/agents/plan")
+    def api_agent_plan(payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.designer import plan_with_frontier_provider
+
+        return plan_with_frontier_provider(
+            _root(),
+            str(payload.get("brief", "")),
+            provider=str(payload.get("provider", "auto")),
+        )
+
+    @app.post("/api/agents/design-loop")
+    def api_agent_design_loop(payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.designer import run_autonomous_design_loop
+
+        res = run_autonomous_design_loop(
+            _root(),
+            brief=str(payload.get("brief", "")),
+            provider=str(payload.get("provider", "auto")),
+            load_n=float(payload["load_n"]) if payload.get("load_n") is not None else None,
+            power_w=float(payload["power_w"]) if payload.get("power_w") is not None else None,
+            airflow_m_s=float(payload.get("airflow_m_s", 0.15)),
+            payload_g=float(payload["payload_g"]) if payload.get("payload_g") is not None else None,
+            max_iterations=int(payload.get("max_iterations", 4)),
+            apply_brief=bool(payload.get("apply_brief", True)),
+        )
+        snap = _full_snapshot(do_render=True)
+        hub.notify("autonomous_design_completed", {"passed": res["all_gates_passed"], "iterations": res["iterations_run"]})
+        return {"result": res, "state": snap}
+
     from .org import mount_http_mcp
 
     mount_http_mcp(

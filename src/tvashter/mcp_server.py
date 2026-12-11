@@ -363,6 +363,21 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": "Import manual component placement and board outline edits made in KiCad (elec/kicad/main.kicad_pcb) back into elec/block_diagram.yaml and specs/interfaces.yaml.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "tvashter_autonomous_design",
+        "description": "Run a full closed-loop autonomous engineering cycle from a free-form natural language brief: CAD/CSG/B-Rep -> Pin-Level ECAD -> Real CalculiX FEA + 3D FVM Thermal + MuJoCo -> Diagnose failures -> Auto-repair -> Re-verify (respecting Human Locks).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "brief": {"type": "string", "default": ""},
+                "provider": {"type": "string", "default": "auto"},
+                "load_n": {"type": "number"},
+                "power_w": {"type": "number"},
+                "max_iterations": {"type": "integer", "default": 4},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -727,6 +742,18 @@ class TvashterMCPHandler:
             from .ecad import sync_from_kicad_pcb
 
             return sync_from_kicad_pcb(self.project_root)
+
+        if name == "tvashter_autonomous_design":
+            from .agents.designer import run_autonomous_design_loop
+
+            return run_autonomous_design_loop(
+                self.project_root,
+                brief=str(args.get("brief", "")),
+                provider=str(args.get("provider", "auto")),
+                load_n=float(args["load_n"]) if args.get("load_n") is not None else None,
+                power_w=float(args["power_w"]) if args.get("power_w") is not None else None,
+                max_iterations=int(args.get("max_iterations", 4)),
+            )
 
         raise KeyError(f"Unknown tool: {name}")
 

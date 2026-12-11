@@ -225,6 +225,8 @@ def create_app(project_root: Path) -> FastAPI:
             else []
         )
 
+        from .engine.emboss import list_emboss_features
+
         return {
             "version": __version__,
             "project_root": str(root),
@@ -244,6 +246,7 @@ def create_app(project_root: Path) -> FastAPI:
             "appearance": load_studio_config()["appearance"],
             "rules": get_design_rules(root),
             "material_swatches": MATERIAL_SWATCHES,
+            "emboss_features": list_emboss_features(root),
             "imported_files": imported_files,
             "variants": list_variant_worktrees(root),
             "agent_configs": {
@@ -256,6 +259,13 @@ def create_app(project_root: Path) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     def serve_ui() -> HTMLResponse:
         return HTMLResponse(web_html.read_text(encoding="utf-8"))
+
+    @app.get("/static/tvashter-webgl.js")
+    def serve_webgl_vendor() -> FileResponse:
+        js_path = Path(__file__).resolve().parent / "web" / "vendor" / "tvashter-webgl.js"
+        if not js_path.exists():
+            raise HTTPException(status_code=404, detail="WebGL vendor module not found")
+        return FileResponse(js_path, media_type="application/javascript")
 
     @app.websocket("/ws/events")
     async def ws_events(websocket: WebSocket) -> None:
@@ -468,6 +478,47 @@ def create_app(project_root: Path) -> FastAPI:
         snap = _full_snapshot(do_render=True)
         hub.notify("material_updated", {"part_id": req.part_id, "swatch": swatch_key})
         return snap
+
+    @app.get("/api/parts/emboss")
+    def api_list_emboss() -> dict[str, Any]:
+        from .engine.emboss import list_emboss_features
+
+        return {"features": list_emboss_features(_root())}
+
+    @app.post("/api/parts/emboss")
+    def api_add_emboss(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.emboss import add_emboss_feature
+
+        try:
+            feat = add_emboss_feature(
+                _root(),
+                part_id=str(payload["part_id"]),
+                face=str(payload.get("face", "top")),
+                text=str(payload.get("text", "")),
+                svg_content=str(payload.get("svg_content", "")),
+                depth_mm=float(payload.get("depth_mm", 0.8)),
+                height_mm=float(payload.get("height_mm", 6.0)),
+                stroke_width_mm=float(payload.get("stroke_width_mm", 0.9)),
+                offset_u_mm=float(payload.get("offset_u_mm", 0.0)),
+                offset_v_mm=float(payload.get("offset_v_mm", 0.0)),
+                color_hex=payload.get("color_hex"),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        snap = _full_snapshot(do_render=True)
+        hub.notify("emboss_added", {"feature_id": feat["id"], "part_id": feat["part_id"]})
+        return {"feature": feat, "state": snap}
+
+    @app.delete("/api/parts/emboss/{feature_id}")
+    def api_delete_emboss(feature_id: str) -> dict[str, Any]:
+        from .engine.emboss import remove_emboss_feature
+
+        removed = remove_emboss_feature(_root(), feature_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail=f"Emboss feature not found: {feature_id}")
+        snap = _full_snapshot(do_render=True)
+        hub.notify("emboss_removed", {"feature_id": feature_id})
+        return {"removed": True, "state": snap}
 
     # ---------------- 6 Visual Guidance Tools (Pins / Sketches / Areas / Ghost Moves) ----------------
     @app.get("/api/pins")

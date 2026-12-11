@@ -432,6 +432,15 @@ def build_assembly(project_root: Path) -> Assembly:
 
     apply_part_materials(parts, project_root)
 
+    # Append 3D surface text / SVG emboss & deboss relief solids from specs/emboss.yaml
+    from .emboss import build_emboss_parts
+
+    emboss_parts = build_emboss_parts(project_root, parts)
+    for ep in emboss_parts:
+        if ep.part_id not in existing_ids:
+            parts.append(ep)
+            existing_ids.add(ep.part_id)
+
     return Assembly(
         project_name=project_name,
         backend=backend,

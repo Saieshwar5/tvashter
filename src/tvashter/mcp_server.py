@@ -212,6 +212,23 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": "Generate Blender 4.x studio showcase script and high-resolution 1280x720 studio_hero.png product render.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "tvashter_emboss",
+        "description": "Add a 3D raised emboss (+depth_mm) or engraved deboss (-depth_mm) text label or SVG logo onto any face (top, bottom, front, back, left, right) of a named part and rebuild .glb/.stl/.step.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "part_id": {"type": "string", "description": "Target part_id (e.g. enclosure_lid, lamp_base)"},
+                "face": {"type": "string", "enum": ["top", "bottom", "front", "back", "left", "right"], "default": "top"},
+                "text": {"type": "string", "default": "", "description": "Text string to emboss/deboss"},
+                "svg_content": {"type": "string", "default": "", "description": "Optional raw SVG XML string to emboss/deboss"},
+                "depth_mm": {"type": "number", "default": 0.8, "description": "Positive for raised emboss, negative for engraved deboss"},
+                "height_mm": {"type": "number", "default": 6.0},
+            },
+            "required": ["part_id"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -395,6 +412,28 @@ class TvashterMCPHandler:
             assembly = build_assembly(self.project_root)
             export_assembly(assembly, self.project_root)
             return render_studio_showcase(assembly, self.project_root)
+
+        if name == "tvashter_emboss":
+            from .engine.emboss import add_emboss_feature
+
+            feat = add_emboss_feature(
+                self.project_root,
+                part_id=str(args["part_id"]),
+                face=str(args.get("face", "top")),
+                text=str(args.get("text", "")),
+                svg_content=str(args.get("svg_content", "")),
+                depth_mm=float(args.get("depth_mm", 0.8)),
+                height_mm=float(args.get("height_mm", 6.0)),
+            )
+            assembly = build_assembly(self.project_root)
+            exports = export_assembly(assembly, self.project_root)
+            report = verify_assembly(assembly, self.project_root)
+            return {
+                "feature": feat,
+                "exports": exports,
+                "passed": report.passed,
+                "part_count": len(assembly.parts),
+            }
 
         raise KeyError(f"Unknown tool: {name}")
 

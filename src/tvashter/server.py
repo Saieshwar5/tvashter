@@ -1,21 +1,49 @@
-"""Local FastAPI Studio Daemon powering the interactive Tvashter Workbench UI."""
+"""Local FastAPI Studio Daemon powering the interactive 3-Panel Tvashter Workbench UI."""
 
 from __future__ import annotations
 
+import asyncio
+import json
+import re
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 from . import __version__
+from .agents.cofounder import handle_chat_turn
+from .agents.providers import (
+    build_handoff_brief,
+    list_providers,
+    run_second_opinion_audit,
+    set_provider_override,
+)
 from .agents.sync import sync_agent_configs
 from .agents.worktree import list_variant_worktrees
+from .chat_store import (
+    append_chat_message,
+    compare_snapshots,
+    create_snapshot,
+    list_snapshots,
+    load_chat,
+    restore_snapshot,
+)
+from .doctor import run_doctor
 from .engine import build_assembly, export_assembly, measure_parts, render_views, verify_assembly
-from .pins import create_pin, list_pins, resolve_pin
-from .workspace import set_param_lock, update_params
-from .yaml_io import load_yaml_file
+from .engine.geometry import MATERIAL_SWATCHES
+from .pins import create_pin, get_pin_sketch_path, list_pins, resolve_pin
+from .registry import (
+    get_design_rules,
+    list_registered_projects,
+    load_studio_config,
+    register_project,
+    save_design_rules,
+    update_appearance,
+)
+from .workspace import init_project, set_param_lock, update_params
+from .yaml_io import dump_yaml_file, load_yaml_file
 
 
 class ParamUpdateRequest(BaseModel):
@@ -34,6 +62,11 @@ class PinCreateRequest(BaseModel):
     point_mm: list[float] | None = None
     semantic_tag: str = ""
     source_file: str = "mech/assembly.py"
+    kind: str = "pin"
+    camera_angle: dict[str, Any] | None = None
+    sketch_data_url: str = ""
+    area_bounds_mm: list[list[float]] | None = None
+    move_target_mm: list[float] | None = None
 
 
 class PinResolveRequest(BaseModel):
@@ -45,24 +78,142 @@ class MeasureRequest(BaseModel):
     part_b: str
 
 
+class ProjectCreateRequest(BaseModel):
+    name: str
+    empty_workspace: bool = True
+    template: str = "smart-enclosure"
+
+
+class ProjectSelectRequest(BaseModel):
+    path: str
+
+
+class ChatSendRequest(BaseModel):
+    message: str
+    provider: str = "claude"
+    effort: str = "balanced"
+    attachments: list[dict[str, Any]] = []
+    use_live_cli: bool = False
+
+
+class SnapshotCreateRequest(BaseModel):
+    label: str = "Manual checkpoint"
+    author: str = "human"
+
+
+class ProviderOverrideRequest(BaseModel):
+    binary_path: str | None = None
+    api_base_url: str | None = None
+    default_model: str | None = None
+
+
+class AuditRequest(BaseModel):
+    reviewer_provider: str = "codex"
+    author_provider: str = "claude"
+
+
+class RulesUpdateRequest(BaseModel):
+    scope: str = "global"  # "global" | "project"
+    rules: list[str]
+
+
+class AppearanceUpdateRequest(BaseModel):
+    theme: str | None = None
+    chat_side: str | None = None
+    units: str | None = None
+
+
+class PartMaterialRequest(BaseModel):
+    part_id: str
+    swatch: str
+    color_hex: str | None = None
+
+
+class _EventHub:
+    """Broadcast live Studio updates to connected WebSocket clients."""
+
+    def __init__(self) -> None:
+        self._clients: set[WebSocket] = set()
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self._clients.add(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self._clients.discard(ws)
+
+    async def broadcast(self, event_type: str, payload: dict[str, Any]) -> None:
+        dead: list[WebSocket] = []
+        message = json.dumps({"type": event_type, "payload": payload})
+        for ws in list(self._clients):
+            try:
+                await ws.send_text(message)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self._clients.discard(ws)
+
+    def notify(self, event_type: str, payload: dict[str, Any]) -> None:
+        if not self._clients:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self.broadcast(event_type, payload))
+        except RuntimeError:
+            pass
+
+
+def _slugify(name: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name.strip().lower()).strip("-")
+    return slug or "tvashter-project"
+
+
 def create_app(project_root: Path) -> FastAPI:
     """Build the FastAPI local Studio daemon for a given Tvashter product directory."""
-    root = project_root.resolve()
+    initial_root = project_root.resolve()
+    state: dict[str, Path] = {"active_root": initial_root, "projects_base": initial_root.parent}
     web_html = Path(__file__).resolve().parent / "web" / "index.html"
+    hub = _EventHub()
+
+    # Ensure initial project is in the Studio registry
+    if (initial_root / "tvashter.yaml").exists():
+        manifest = load_yaml_file(initial_root / "tvashter.yaml")
+        proj = manifest.get("project", {}) if isinstance(manifest, dict) else {}
+        register_project(
+            initial_root,
+            name=str(proj.get("name", initial_root.name)),
+            template=str(proj.get("template", "smart-enclosure")),
+        )
 
     app = FastAPI(title="Tvashter Studio Daemon", version=__version__)
 
+    def _root() -> Path:
+        return state["active_root"]
+
     def _full_snapshot(do_render: bool = True) -> dict[str, Any]:
+        root = _root()
+        manifest = load_yaml_file(root / "tvashter.yaml")
+        proj_meta = manifest.get("project", {}) if isinstance(manifest, dict) else {}
+        is_empty = proj_meta.get("built") is False
+
         assembly = build_assembly(root)
         exports = export_assembly(assembly, root)
         report = verify_assembly(assembly, root)
         renders = render_views(assembly, root, report=report) if do_render else {}
         params_doc = load_yaml_file(root / "specs" / "params.yaml")
         reqs_doc = load_yaml_file(root / "specs" / "requirements.yaml")
+        imports_dir = root / "mech" / "imports"
+        imported_files = (
+            sorted(p.name for p in imports_dir.iterdir() if p.is_file())
+            if imports_dir.exists()
+            else []
+        )
+
         return {
             "version": __version__,
             "project_root": str(root),
             "project_name": assembly.project_name,
+            "is_empty": is_empty,
             "assembly": assembly.to_meta_dict(),
             "verification": report.to_dict(),
             "parameters": params_doc.get("parameters", {}),
@@ -70,6 +221,14 @@ def create_app(project_root: Path) -> FastAPI:
             "exports": exports,
             "renders": renders,
             "pins": list_pins(root, include_resolved=False),
+            "chat": load_chat(root),
+            "snapshots": list_snapshots(root),
+            "projects": list_registered_projects(),
+            "providers": list_providers(project_root=root),
+            "appearance": load_studio_config()["appearance"],
+            "rules": get_design_rules(root),
+            "material_swatches": MATERIAL_SWATCHES,
+            "imported_files": imported_files,
             "variants": list_variant_worktrees(root),
             "agent_configs": {
                 "claude": (root / ".mcp.json").exists() and (root / "CLAUDE.md").exists(),
@@ -82,81 +241,481 @@ def create_app(project_root: Path) -> FastAPI:
     def serve_ui() -> HTMLResponse:
         return HTMLResponse(web_html.read_text(encoding="utf-8"))
 
+    @app.websocket("/ws/events")
+    async def ws_events(websocket: WebSocket) -> None:
+        await hub.connect(websocket)
+        try:
+            await websocket.send_text(
+                json.dumps({"type": "connected", "payload": {"project_root": str(_root())}})
+            )
+            while True:
+                msg = await websocket.receive_text()
+                if msg == "ping":
+                    await websocket.send_text(json.dumps({"type": "pong"}))
+        except WebSocketDisconnect:
+            hub.disconnect(websocket)
+
     @app.get("/api/status")
     def api_status() -> dict[str, Any]:
         return _full_snapshot(do_render=True)
 
     @app.post("/api/build")
     def api_build() -> dict[str, Any]:
-        return _full_snapshot(do_render=True)
+        snap = _full_snapshot(do_render=True)
+        hub.notify("build", {"project_root": str(_root()), "passed": snap["verification"]["passed"]})
+        return snap
 
+    # ---------------- Multi-Project Gallery & Switching ----------------
+    @app.get("/api/projects")
+    def api_projects() -> dict[str, Any]:
+        return {"projects": list_registered_projects(), "active_root": str(_root())}
+
+    @app.post("/api/projects/create")
+    def api_create_project(req: ProjectCreateRequest) -> dict[str, Any]:
+        slug = _slugify(req.name)
+        base = state["projects_base"]
+        target = base / slug
+        suffix = 2
+        while target.exists() and (target / "tvashter.yaml").exists():
+            target = base / f"{slug}-{suffix}"
+            suffix += 1
+        info = init_project(
+            target,
+            name=req.name.strip() or slug,
+            template=req.template,
+            empty_workspace=req.empty_workspace,
+        )
+        state["active_root"] = Path(info["root"]).resolve()
+        snap = _full_snapshot(do_render=True)
+        hub.notify("project_changed", {"project_root": str(_root())})
+        return snap
+
+    @app.post("/api/projects/select")
+    def api_select_project(req: ProjectSelectRequest) -> dict[str, Any]:
+        candidate = Path(req.path).resolve()
+        if not (candidate / "tvashter.yaml").exists():
+            raise HTTPException(status_code=404, detail=f"No tvashter.yaml found at {candidate}")
+        state["active_root"] = candidate
+        snap = _full_snapshot(do_render=True)
+        hub.notify("project_changed", {"project_root": str(_root())})
+        return snap
+
+    # ---------------- Continuous Chat & Visual Snapshots ----------------
+    @app.get("/api/chat")
+    def api_get_chat() -> dict[str, Any]:
+        return {"messages": load_chat(_root())}
+
+    @app.post("/api/chat")
+    def api_send_chat(req: ChatSendRequest) -> dict[str, Any]:
+        if not req.message.strip():
+            raise HTTPException(status_code=400, detail="Message cannot be empty.")
+        turn = handle_chat_turn(
+            _root(),
+            message=req.message.strip(),
+            provider_id=req.provider,
+            effort=req.effort,
+            attachments=req.attachments,
+            use_live_cli=req.use_live_cli,
+        )
+        snap = _full_snapshot(do_render=False)
+        hub.notify("chat", {"snapshot_id": turn["snapshot"]["id"]})
+        return {"turn": turn, "state": snap}
+
+    @app.get("/api/snapshots")
+    def api_list_snapshots() -> dict[str, Any]:
+        return {"snapshots": list_snapshots(_root())}
+
+    @app.post("/api/snapshots")
+    def api_create_snapshot(req: SnapshotCreateRequest) -> dict[str, Any]:
+        snap = create_snapshot(_root(), label=req.label, provider=req.author)
+        hub.notify("snapshot", {"snapshot_id": snap["id"]})
+        return {"snapshot": snap, "snapshots": list_snapshots(_root())}
+
+    @app.post("/api/snapshots/{snapshot_id}/restore")
+    def api_restore_snapshot(snapshot_id: str) -> dict[str, Any]:
+        try:
+            restored = restore_snapshot(_root(), snapshot_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        state_snap = _full_snapshot(do_render=True)
+        hub.notify("snapshot_restored", {"snapshot_id": snapshot_id})
+        return {"restored": restored, "state": state_snap}
+
+    @app.get("/api/snapshots/{snapshot_id}/compare")
+    def api_compare_snapshot(snapshot_id: str) -> dict[str, Any]:
+        try:
+            return compare_snapshots(_root(), snapshot_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    # ---------------- Parameters, Locks & Material Swatches ----------------
     @app.post("/api/params")
     def api_update_params(req: ParamUpdateRequest) -> dict[str, Any]:
         try:
-            update_params(root, req.updates, actor=req.actor)
+            update_params(_root(), req.updates, actor=req.actor)
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except (KeyError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return _full_snapshot(do_render=True)
+        snap = _full_snapshot(do_render=True)
+        hub.notify("params_updated", {"updates": req.updates})
+        return snap
 
     @app.post("/api/params/lock")
     def api_set_lock(req: LockToggleRequest) -> dict[str, Any]:
         try:
-            set_param_lock(root, req.key, req.locked)
+            set_param_lock(_root(), req.key, req.locked)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return _full_snapshot(do_render=False)
+        snap = _full_snapshot(do_render=False)
+        hub.notify("lock_toggled", {"key": req.key, "locked": req.locked})
+        return snap
 
+    @app.post("/api/parts/material")
+    def api_set_part_material(req: PartMaterialRequest) -> dict[str, Any]:
+        root = _root()
+        swatch_key = req.swatch.upper()
+        if swatch_key not in MATERIAL_SWATCHES:
+            raise HTTPException(status_code=400, detail=f"Unknown material swatch: {req.swatch}")
+        mat_path = root / "specs" / "part_materials.yaml"
+        doc = load_yaml_file(mat_path) if mat_path.exists() else {"materials": {}}
+        mats = doc.get("materials") if isinstance(doc.get("materials"), dict) else {}
+        sw = MATERIAL_SWATCHES[swatch_key]
+        mats[req.part_id] = {
+            "swatch": swatch_key,
+            "label": sw["label"],
+            "color_hex": req.color_hex or sw["color_hex"],
+            "density_g_cm3": sw["density_g_cm3"],
+        }
+        doc["materials"] = mats
+        dump_yaml_file(mat_path, doc)
+        snap = _full_snapshot(do_render=True)
+        hub.notify("material_updated", {"part_id": req.part_id, "swatch": swatch_key})
+        return snap
+
+    # ---------------- 6 Visual Guidance Tools (Pins / Sketches / Areas / Ghost Moves) ----------------
     @app.get("/api/pins")
     def api_list_pins(include_resolved: bool = False) -> dict[str, Any]:
-        return {"pins": list_pins(root, include_resolved=include_resolved)}
+        return {"pins": list_pins(_root(), include_resolved=include_resolved)}
 
     @app.post("/api/pins")
     def api_create_pin(req: PinCreateRequest) -> dict[str, Any]:
         pin = create_pin(
-            root,
+            _root(),
             part_id=req.part_id,
             note=req.note,
             point_mm=req.point_mm,
             semantic_tag=req.semantic_tag,
             source_file=req.source_file,
+            kind=req.kind,
+            camera_angle=req.camera_angle,
+            sketch_data_url=req.sketch_data_url,
+            area_bounds_mm=req.area_bounds_mm,
+            move_target_mm=req.move_target_mm,
         )
-        return {"pin": pin, "pins": list_pins(root, include_resolved=False)}
+        hub.notify("pin_created", {"pin_id": pin["id"], "kind": pin["kind"]})
+        return {"pin": pin, "pins": list_pins(_root(), include_resolved=False)}
+
+    @app.post("/api/pins/sketch")
+    def api_create_sketch_pin(req: PinCreateRequest) -> dict[str, Any]:
+        pin = create_pin(
+            _root(),
+            part_id=req.part_id or "assembly",
+            note=req.note or "Freehand 3D sketch overlay",
+            point_mm=req.point_mm,
+            semantic_tag=req.semantic_tag or "freehand_sketch",
+            source_file=req.source_file,
+            kind="sketch",
+            camera_angle=req.camera_angle,
+            sketch_data_url=req.sketch_data_url,
+        )
+        hub.notify("pin_created", {"pin_id": pin["id"], "kind": "sketch"})
+        return {"pin": pin, "pins": list_pins(_root(), include_resolved=False)}
+
+    @app.get("/api/pins/{pin_id}/sketch.png")
+    def api_pin_sketch_png(pin_id: str) -> FileResponse:
+        try:
+            path = get_pin_sketch_path(_root(), pin_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return FileResponse(path, media_type="image/png")
 
     @app.post("/api/pins/{pin_id}/resolve")
     def api_resolve_pin(pin_id: str, req: PinResolveRequest) -> dict[str, Any]:
         try:
-            resolved = resolve_pin(root, pin_id, req.resolution_note)
+            resolved = resolve_pin(_root(), pin_id, req.resolution_note)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return {"pin": resolved, "pins": list_pins(root, include_resolved=False)}
+        hub.notify("pin_resolved", {"pin_id": pin_id})
+        return {"pin": resolved, "pins": list_pins(_root(), include_resolved=False)}
 
     @app.post("/api/measure")
     def api_measure(req: MeasureRequest) -> dict[str, Any]:
-        assembly = build_assembly(root)
+        assembly = build_assembly(_root())
         try:
             return measure_parts(assembly, req.part_a, req.part_b)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    # ---------------- Providers, Second Opinion Audit, Rules, Appearance & Doctor ----------------
+    @app.get("/api/providers")
+    def api_providers() -> dict[str, Any]:
+        return {"providers": list_providers(project_root=_root()), "doctor": run_doctor()}
+
+    @app.post("/api/providers/{provider_id}/override")
+    def api_provider_override(provider_id: str, req: ProviderOverrideRequest) -> dict[str, Any]:
+        try:
+            set_provider_override(
+                provider_id,
+                binary_path=req.binary_path,
+                base_url=req.api_base_url,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"providers": list_providers(project_root=_root())}
+
+    @app.get("/api/providers/handoff")
+    def api_provider_handoff(from_provider: str = "claude", to_provider: str = "codex") -> dict[str, Any]:
+        return {"brief": build_handoff_brief(_root(), from_provider, to_provider, recent_messages=load_chat(_root()))}
+
+    @app.post("/api/audit")
+    def api_audit(req: AuditRequest) -> dict[str, Any]:
+        result = run_second_opinion_audit(_root(), reviewer_provider=req.reviewer_provider)
+        findings_text = "\n".join(
+            f"- [{f['severity'].upper()}] {f['area']}: {f['message']}" for f in result["findings"]
+        )
+        verdict = "Hard checks PASSED" if result["passed_hard_checks"] else "Action required on failing checks"
+        msg = append_chat_message(
+            _root(),
+            role="assistant",
+            text=f"Second Opinion Audit ({req.reviewer_provider.upper()}): {verdict}\n\n{findings_text}",
+            provider=req.reviewer_provider,
+            effort="deep",
+            metadata={"audit": result},
+        )
+        return {"audit": result, "message": msg}
+
+    @app.get("/api/rules")
+    def api_get_rules() -> dict[str, Any]:
+        return get_design_rules(_root())
+
+    @app.post("/api/rules")
+    def api_set_rules(req: RulesUpdateRequest) -> dict[str, Any]:
+        root = _root()
+        if req.scope == "project":
+            res = save_design_rules(project_rules=req.rules, project_root=root)
+        else:
+            res = save_design_rules(global_rules=req.rules, project_root=root)
+        sync_agent_configs(root)
+        return res
+
+    @app.get("/api/appearance")
+    def api_get_appearance() -> dict[str, Any]:
+        return load_studio_config()["appearance"]
+
+    @app.post("/api/appearance")
+    def api_set_appearance(req: AppearanceUpdateRequest) -> dict[str, Any]:
+        updates: dict[str, Any] = {}
+        if req.theme is not None:
+            updates["theme"] = req.theme
+        if req.chat_side is not None:
+            updates["chat_side"] = req.chat_side
+        if req.units is not None:
+            updates["units_display"] = req.units
+        return update_appearance(updates)
+
     @app.post("/api/sync-agents")
     def api_sync_agents() -> dict[str, Any]:
-        return {"synced": sync_agent_configs(root)}
+        return {"synced": sync_agent_configs(_root())}
 
+    # ---------------- Drag-and-Drop File Import ----------------
+    @app.post("/api/import")
+    async def api_import_file(file: UploadFile = File(...)) -> dict[str, Any]:
+        root = _root()
+        raw_name = Path(file.filename or "upload.bin").name
+        ext = Path(raw_name).suffix.lower()
+        target_dir = root / ("elec/datasheets" if ext == ".pdf" else "mech/imports")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dest = target_dir / raw_name
+        content = await file.read()
+        dest.write_bytes(content)
+        hub.notify("file_imported", {"filename": raw_name, "bytes": len(content)})
+        return {
+            "filename": raw_name,
+            "path": str(dest.relative_to(root)),
+            "bytes": len(content),
+        }
+
+    # ---------------- Verified Parts Library, DFM, Templates & Desktop Launchers ----------------
+    @app.get("/api/library")
+    def api_library(q: str = "", category: str | None = None) -> dict[str, Any]:
+        from .library import search_parts
+
+        matches = search_parts(query=q, category=category)
+        return {"count": len(matches), "parts": matches}
+
+    @app.get("/api/templates")
+    def api_templates() -> dict[str, Any]:
+        from .engine import TEMPLATE_CATALOG
+
+        return {"templates": TEMPLATE_CATALOG}
+
+    @app.get("/api/dfm")
+    def api_dfm(preset: str = "DEFAULT_FDM") -> dict[str, Any]:
+        from .engine import FAB_PRESETS, run_dfm_analysis
+
+        assembly = build_assembly(_root())
+        try:
+            report = run_dfm_analysis(assembly, _root(), preset=preset)
+        except KeyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"dfm": report, "presets": list(FAB_PRESETS.keys())}
+
+    @app.post("/api/launch/{app_name}")
+    def api_launch_tool(app_name: str, execute: bool = False) -> dict[str, Any]:
+        from .engine import launch_external_tool
+
+        try:
+            return launch_external_tool(app_name, _root(), execute=execute)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    # ---------------- ECAD Block Map, KiCad/JLCPCB Pack, Datasheets, Power & Firmware ----------------
+    @app.get("/api/ecad/status")
+    def api_ecad_status() -> dict[str, Any]:
+        from .ecad import (
+            analyze_power_budget,
+            ensure_block_diagram,
+            render_wiring_guide,
+            verify_electronics,
+        )
+
+        root = _root()
+        diagram = ensure_block_diagram(root)
+        return {
+            "diagram": diagram.get("ecad", {}),
+            "wiring_guide": render_wiring_guide(diagram),
+            "verification": verify_electronics(root),
+            "power": analyze_power_budget(root),
+        }
+
+    @app.post("/api/ecad/mode")
+    def api_ecad_mode(payload: dict[str, Any]) -> dict[str, Any]:
+        from .ecad import set_ecad_mode
+
+        mode = str(payload.get("mode", "fast_prototype"))
+        try:
+            doc = set_ecad_mode(_root(), mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        hub.notify("ecad_mode", {"mode": mode})
+        return {"mode": doc["ecad"]["mode"]}
+
+    @app.post("/api/ecad/build")
+    def api_ecad_build() -> dict[str, Any]:
+        from .ecad import build_kicad_and_fab_pack
+
+        res = build_kicad_and_fab_pack(_root())
+        hub.notify("ecad_built", {"passed": res["verification"]["passed"]})
+        return res
+
+    @app.get("/api/ecad/datasheets")
+    def api_ecad_datasheets(q: str = "", reindex: bool = False) -> dict[str, Any]:
+        from .ecad import index_datasheets, search_datasheets
+
+        root = _root()
+        if reindex:
+            index_datasheets(root)
+        hits = search_datasheets(root, query=q)
+        return {"count": len(hits), "results": hits}
+
+    @app.post("/api/ecad/firmware")
+    def api_ecad_firmware() -> dict[str, Any]:
+        from .ecad import generate_firmware
+
+        res = generate_firmware(_root())
+        hub.notify("firmware_generated", {"pin_map": res["pin_map_h"]})
+        return res
+
+    # ---------------- Physics Sim, Costed Multi-Tier BOM, Caliper Calibration & Studio Renders ----------------
+    @app.get("/api/sim/run")
+    def api_sim_run(load_n: float = 25.0, drop_height_m: float = 1.2, ambient_c: float = 25.0) -> dict[str, Any]:
+        from .sim import run_kinematics_sim, run_structural_sim, run_thermal_sim
+
+        root = _root()
+        assembly = build_assembly(root)
+        structural = run_structural_sim(assembly, root, load_n=load_n, drop_height_m=drop_height_m)
+        thermal = run_thermal_sim(assembly, root, ambient_c=ambient_c)
+        kinematics = run_kinematics_sim(assembly)
+        return {
+            "passed": structural["passed"] and thermal["passed"] and kinematics["passed"],
+            "structural": structural,
+            "thermal": thermal,
+            "kinematics": kinematics,
+        }
+
+    @app.get("/api/bom")
+    def api_bom(preset: str = "JLCPCB_MJF") -> dict[str, Any]:
+        from .bom import generate_bom
+
+        root = _root()
+        assembly = build_assembly(root)
+        return generate_bom(assembly, root, fab_preset=preset)
+
+    @app.post("/api/calibrate")
+    def api_calibrate(payload: dict[str, Any]) -> dict[str, Any]:
+        from .bom import calibrate_workshop
+
+        try:
+            return calibrate_workshop(
+                _root(),
+                target_hole_mm=float(payload["target_hole_mm"]),
+                measured_hole_mm=float(payload["measured_hole_mm"]),
+                target_outer_mm=float(payload.get("target_outer_mm", 20.0)),
+                measured_outer_mm=float(payload.get("measured_outer_mm", 20.0)),
+                printer_name=payload.get("printer_name"),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/renders/studio")
+    def api_render_studio() -> dict[str, Any]:
+        from .sim import render_studio_showcase
+
+        root = _root()
+        assembly = build_assembly(root)
+        export_assembly(assembly, root)
+        return render_studio_showcase(assembly, root)
+
+    # ---------------- Renders & Exports ----------------
     @app.get("/api/renders/{view_name}.png")
     def api_render_png(view_name: str) -> FileResponse:
-        if view_name not in ("iso", "cutaway", "front", "top"):
+        if view_name not in ("iso", "cutaway", "front", "top", "stress_heatmap", "thermal_heatmap", "studio_hero"):
             raise HTTPException(status_code=404, detail="Unknown view")
+        root = _root()
         png_path = root / ".tvashter" / "renders" / f"{view_name}.png"
         if not png_path.exists():
             assembly = build_assembly(root)
-            report = verify_assembly(assembly, root)
-            render_views(assembly, root, report=report, views=[view_name])
+            if view_name == "stress_heatmap":
+                from .sim import run_structural_sim
+
+                run_structural_sim(assembly, root)
+            elif view_name == "thermal_heatmap":
+                from .sim import run_thermal_sim
+
+                run_thermal_sim(assembly, root)
+            elif view_name == "studio_hero":
+                from .sim import render_studio_showcase
+
+                render_studio_showcase(assembly, root)
+            else:
+                report = verify_assembly(assembly, root)
+                render_views(assembly, root, report=report, views=[view_name])
         return FileResponse(png_path, media_type="image/png")
 
     @app.get("/api/export/{fmt}")
     def api_export_file(fmt: str) -> FileResponse:
+        root = _root()
         if fmt == "glb":
             path = root / ".tvashter" / "build" / "assembly.glb"
             media = "model/gltf-binary"
@@ -165,11 +724,109 @@ def create_app(project_root: Path) -> FastAPI:
             path = root / ".tvashter" / "build" / "enclosure.stl"
             media = "model/stl"
             filename = "enclosure.stl"
+        elif fmt == "step":
+            path = root / ".tvashter" / "build" / "assembly.step"
+            media = "application/step"
+            filename = "assembly.step"
         else:
             raise HTTPException(status_code=404, detail="Unsupported export format")
         if not path.exists():
             assembly = build_assembly(root)
             export_assembly(assembly, root)
         return FileResponse(path, media_type=media, filename=filename)
+
+    # ---------------- AI Organization API (Scoped Tokens, Jobs, Composable Delivery & Audit) ----------------
+    @app.get("/api/org/tokens")
+    def api_org_list_tokens() -> dict[str, Any]:
+        from .org import list_tokens
+
+        return {"tokens": list_tokens(), "mcp_endpoint": "/mcp"}
+
+    @app.post("/api/org/tokens/create")
+    def api_org_create_token(payload: dict[str, Any]) -> dict[str, Any]:
+        from .org import create_token
+
+        try:
+            return create_token(
+                name=str(payload.get("name", "Org Agent")),
+                scope=str(payload.get("scope", "read_only")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/org/tokens/{token_id}/revoke")
+    def api_org_revoke_token(token_id: str) -> dict[str, Any]:
+        from .org import revoke_token
+
+        try:
+            return revoke_token(token_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/org/jobs")
+    def api_org_list_jobs() -> dict[str, Any]:
+        from .org import list_jobs
+
+        return {"jobs": list_jobs(_root())}
+
+    @app.post("/api/org/jobs")
+    def api_org_create_job(payload: dict[str, Any]) -> dict[str, Any]:
+        from .org import create_job
+
+        try:
+            return create_job(
+                _root(),
+                goal=str(payload.get("goal", "Build physical product")),
+                autonomy_mode=str(payload.get("autonomy_mode", "milestone_gates")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/org/jobs/{job_id}/approve")
+    def api_org_approve_job(job_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .org import approve_milestone
+
+        approver = str((payload or {}).get("approver", "human_admin"))
+        try:
+            return approve_milestone(_root(), job_id, approver=approver)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/org/deliver")
+    def api_org_deliver(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .org import deliver_artifacts
+
+        body = payload or {}
+        try:
+            return deliver_artifacts(
+                _root(),
+                include=body.get("include"),
+                label=str(body.get("label", "dossier")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/org/deliver/{zip_filename}")
+    def api_org_download_delivery(zip_filename: str) -> FileResponse:
+        safe = Path(zip_filename).name
+        path = _root() / ".tvashter" / "deliveries" / safe
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Delivery archive not found.")
+        return FileResponse(path, media_type="application/zip", filename=safe)
+
+    @app.get("/api/org/audit-log")
+    def api_org_audit_log(limit: int = 100) -> dict[str, Any]:
+        from .org import read_audit_log
+
+        return {"events": read_audit_log(limit=limit)}
+
+    from .org import mount_http_mcp
+
+    mount_http_mcp(
+        app,
+        get_active_root=_root,
+        set_active_root=lambda p: state.__setitem__("active_root", p),
+        projects_base=state["projects_base"],
+    )
 
     return app

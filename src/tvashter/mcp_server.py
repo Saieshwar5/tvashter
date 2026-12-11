@@ -103,6 +103,115 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "tvashter_library_search",
+        "description": "Search Tvashter's Verified Real-World Parts Library (screws, brass inserts, batteries, USB-C, OLED, ESP32-S3, sensors, servos, bearings, NEMA17, drone motors) for exact millimeter specs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "default": "", "description": "Keyword search (e.g. '18650', 'servo', 'm3 insert')"},
+                "category": {"type": "string", "description": "Optional filter (fastener, power, port, electronics, actuator, bearing)"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_dfm_check",
+        "description": "Run Manufacturing & Slicer DFM verification (overhangs, bed fit, wall limits, screwdriver access, CNC fillets, fab cost) for DEFAULT_FDM, JLCPCB_SLA, JLCPCB_MJF, PCBWAY_FDM, or XOMETRY_CNC_3AXIS.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "preset": {"type": "string", "default": "DEFAULT_FDM"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_export_step",
+        "description": "Export the full compiled 3D assembly in ISO 10303-21 AP214 .step format for FreeCAD, Fusion, SolidWorks, or CNC manufacturing.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_ecad_verify",
+        "description": "Run deterministic electrical ERC/DRC safety verification (5V->3.3V overvoltage checks, USB-C 5.1k CC resistors, decoupling capacitors, IPC-2221 trace ampacity, mechanical PCB fit).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_ecad_build",
+        "description": "Generate synchronized KiCad 8/9 .kicad_sch and .kicad_pcb files plus JLCPCB/PCBWay BOM CSV, CPL CSV, and RS-274X Gerber/Excellon factory pack.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_datasheet_search",
+        "description": "Full-text SQLite FTS5 search over verified component datasheets and local files in elec/datasheets/ for exact pinouts, voltage limits, and I2C addresses.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "default": "", "description": "Search keywords (e.g. 'ESP32-S3 GPIO', 'SCD41 I2C', 'TP4056 PROG')"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_power_budget",
+        "description": "Calculate battery runtime (hours/days), USB-C charge duration, and thermal power dissipation (Watts) for the current battery and circuit blocks.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "active_duty_cycle": {"type": "number", "default": 0.25},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_generate_firmware",
+        "description": "Generate synchronized MCU starter firmware (fw/include/pin_map.h, fw/src/main.cpp, fw/platformio.ini) matching exact PCB GPIO pins.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_simulate",
+        "description": "Run full physics simulations: Structural stress/deflection/drop FEA (+ blue-to-red stress_heatmap.png), Thermal enclosure resistance network (+ thermal_heatmap.png), and 3D Center-of-Mass / tipping stability / swept kinematics.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "load_n": {"type": "number", "default": 25.0},
+                "drop_height_m": {"type": "number", "default": 1.2},
+                "ambient_c": {"type": "number", "default": 25.0},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_bom",
+        "description": "Generate itemized multi-tier costed BOM (Qty 1 / 10 / 100 / 1000) and export bom_costed.csv + InvenTree-compatible bom_inventree.json.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fab_preset": {"type": "string", "default": "JLCPCB_MJF"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_calibrate",
+        "description": "Update lab/workshop_profiles.yaml hole shrinkage and XY scale compensation from physical digital caliper readings.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target_hole_mm": {"type": "number"},
+                "measured_hole_mm": {"type": "number"},
+                "target_outer_mm": {"type": "number", "default": 20.0},
+                "measured_outer_mm": {"type": "number", "default": 20.0},
+            },
+            "required": ["target_hole_mm", "measured_hole_mm"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_render_studio",
+        "description": "Generate Blender 4.x studio showcase script and high-resolution 1280x720 studio_hero.png product render.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 
@@ -187,6 +296,105 @@ class TvashterMCPHandler:
                 pin_id=str(args["pin_id"]),
                 resolution_note=str(args.get("resolution_note", "")),
             )
+
+        if name == "tvashter_library_search":
+            from .library import search_parts
+
+            matches = search_parts(query=str(args.get("query", "")), category=args.get("category"))
+            return {"count": len(matches), "parts": matches}
+
+        if name == "tvashter_dfm_check":
+            from .engine import run_dfm_analysis
+
+            assembly = build_assembly(self.project_root)
+            return run_dfm_analysis(assembly, self.project_root, preset=str(args.get("preset", "DEFAULT_FDM")))
+
+        if name == "tvashter_export_step":
+            from .engine import write_step
+
+            assembly = build_assembly(self.project_root)
+            out = write_step(assembly, self.project_root / ".tvashter" / "build" / "assembly.step")
+            return {
+                "step_path": str(out.relative_to(self.project_root)),
+                "absolute_path": str(out.resolve()),
+                "bytes": out.stat().st_size,
+            }
+
+        if name == "tvashter_ecad_verify":
+            from .ecad import verify_electronics
+
+            return verify_electronics(self.project_root)
+
+        if name == "tvashter_ecad_build":
+            from .ecad import build_kicad_and_fab_pack
+
+            return build_kicad_and_fab_pack(self.project_root)
+
+        if name == "tvashter_datasheet_search":
+            from .ecad import search_datasheets
+
+            hits = search_datasheets(self.project_root, query=str(args.get("query", "")))
+            return {"count": len(hits), "results": hits}
+
+        if name == "tvashter_power_budget":
+            from .ecad import analyze_power_budget
+
+            return analyze_power_budget(
+                self.project_root,
+                active_duty_cycle=float(args.get("active_duty_cycle", 0.25)),
+            )
+
+        if name == "tvashter_generate_firmware":
+            from .ecad import generate_firmware
+
+            return generate_firmware(self.project_root)
+
+        if name == "tvashter_simulate":
+            from .sim import run_kinematics_sim, run_structural_sim, run_thermal_sim
+
+            assembly = build_assembly(self.project_root)
+            structural = run_structural_sim(
+                assembly,
+                self.project_root,
+                load_n=float(args.get("load_n", 25.0)),
+                drop_height_m=float(args.get("drop_height_m", 1.2)),
+            )
+            thermal = run_thermal_sim(
+                assembly,
+                self.project_root,
+                ambient_c=float(args.get("ambient_c", 25.0)),
+            )
+            kinematics = run_kinematics_sim(assembly)
+            return {
+                "passed": structural["passed"] and thermal["passed"] and kinematics["passed"],
+                "structural": structural,
+                "thermal": thermal,
+                "kinematics": kinematics,
+            }
+
+        if name == "tvashter_bom":
+            from .bom import generate_bom
+
+            assembly = build_assembly(self.project_root)
+            return generate_bom(assembly, self.project_root, fab_preset=str(args.get("fab_preset", "JLCPCB_MJF")))
+
+        if name == "tvashter_calibrate":
+            from .bom import calibrate_workshop
+
+            return calibrate_workshop(
+                self.project_root,
+                target_hole_mm=float(args["target_hole_mm"]),
+                measured_hole_mm=float(args["measured_hole_mm"]),
+                target_outer_mm=float(args.get("target_outer_mm", 20.0)),
+                measured_outer_mm=float(args.get("measured_outer_mm", 20.0)),
+            )
+
+        if name == "tvashter_render_studio":
+            from .sim import render_studio_showcase
+
+            assembly = build_assembly(self.project_root)
+            export_assembly(assembly, self.project_root)
+            return render_studio_showcase(assembly, self.project_root)
 
         raise KeyError(f"Unknown tool: {name}")
 

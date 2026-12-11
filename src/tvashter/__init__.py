@@ -1,3 +1,3 @@
-"""Tvashter — Local-first Linux studio for human + AI physical product design."""
+"""Tvashter — Local-first AI-native Physical Product Engineering Studio."""
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"

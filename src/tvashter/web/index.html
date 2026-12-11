@@ -1,555 +1,2095 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" data-theme="obsidian_forge">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Tvashter — Local Physical Product Studio</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tvashter — AI-First Physical Product Studio</title>
   <style>
-    :root {
-      --bg: #0b1120;
-      --panel: #111827;
-      --card: #1e293b;
-      --border: #334155;
-      --fg: #f8fafc;
-      --muted: #94a3b8;
-      --primary: #3b82f6;
-      --success: #22c55e;
-      --error: #ef4444;
-      --warn: #f59e0b;
+    :root, html[data-theme="obsidian_forge"] {
+      --bg: #101216;
+      --bg-elev: #171a20;
+      --bg-panel: #1b1f27;
+      --bg-hover: #242a35;
+      --border: #2a313e;
+      --border-soft: rgba(255,255,255,0.07);
+      --text: #f3f4f6;
+      --text-muted: #9ca3af;
+      --text-dim: #6b7280;
+      --accent: #f97316;
+      --accent-soft: rgba(249,115,22,0.16);
+      --accent-text: #fdba74;
+      --ok: #22c55e;
+      --ok-soft: rgba(34,197,94,0.15);
+      --warn: #eab308;
+      --fail: #ef4444;
+      --fail-soft: rgba(239,68,68,0.16);
+      --stage-top: #14171d;
+      --stage-bot: #0c0e12;
+      --grid-line: rgba(255,255,255,0.06);
+      --shadow: 0 14px 40px rgba(0,0,0,0.45);
+    }
+    html[data-theme="neutral_matte"] {
+      --bg: #16171a;
+      --bg-elev: #1e2024;
+      --bg-panel: #24262b;
+      --bg-hover: #2d3037;
+      --border: #353942;
+      --border-soft: rgba(255,255,255,0.08);
+      --text: #f4f4f5;
+      --text-muted: #a1a1aa;
+      --text-dim: #71717a;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56,189,248,0.15);
+      --accent-text: #bae6fd;
+      --ok: #34d399;
+      --ok-soft: rgba(52,211,153,0.14);
+      --warn: #facc15;
+      --fail: #f87171;
+      --fail-soft: rgba(248,113,113,0.16);
+      --stage-top: #1c1e22;
+      --stage-bot: #121316;
+      --grid-line: rgba(255,255,255,0.055);
+      --shadow: 0 14px 40px rgba(0,0,0,0.42);
     }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--fg);
-      font-size: 14px;
+    html, body {
+      margin: 0; padding: 0; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px; line-height: 1.45;
     }
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 12px 18px;
-      background: var(--panel);
-      border-bottom: 1px solid var(--border);
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button {
+      cursor: pointer; border: 1px solid var(--border); background: var(--bg-panel);
+      border-radius: 8px; padding: 6px 10px; transition: background 0.14s, border-color 0.14s, transform 0.08s;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
-    .pill {
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      border: 1px solid var(--border);
-      background: var(--card);
+    button:hover { background: var(--bg-hover); border-color: rgba(255,255,255,0.2); }
+    button.primary {
+      background: var(--accent); border-color: var(--accent); color: #0b0d10; font-weight: 600;
     }
-    .pill.pass { color: var(--success); border-color: var(--success); }
-    .pill.fail { color: var(--error); border-color: var(--error); }
-    .btn {
-      background: var(--card);
-      color: var(--fg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 6px 12px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      text-decoration: none;
+    button.primary:hover { filter: brightness(1.08); }
+    button.ghost { background: transparent; border-color: transparent; }
+    button.ghost:hover { background: var(--bg-hover); }
+    button.pill { border-radius: 999px; padding: 5px 12px; font-size: 12px; }
+    button.pill.active {
+      background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600;
     }
-    .btn:hover { border-color: var(--primary); }
-    .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-    .layout {
-      display: grid;
-      grid-template-columns: 310px 1fr 340px;
-      min-height: calc(100vh - 56px);
+
+    /* App Shell */
+    .app { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
+    .topbar {
+      height: 50px; padding: 0 14px; border-bottom: 1px solid var(--border);
+      background: var(--bg-elev); display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      flex-shrink: 0;
     }
-    @media (max-width: 1080px) {
-      .layout { grid-template-columns: 1fr; }
+    .brand-group, .center-pills, .right-actions { display: flex; align-items: center; gap: 8px; }
+    .brand-btn {
+      display: flex; align-items: center; gap: 8px; padding: 5px 10px;
+      background: transparent; border-color: transparent; font-weight: 700; letter-spacing: 0.02em;
     }
-    aside, main { padding: 14px; }
-    aside { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; }
-    aside.right { border-right: none; border-left: 1px solid var(--border); }
-    h2 {
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
-      margin: 0 0 10px 0;
+    .brand-mark {
+      width: 24px; height: 24px; border-radius: 7px; background: var(--accent);
+      color: #0b0d10; display: grid; place-items: center; font-weight: 800; font-size: 13px;
     }
-    .section { margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
-    .param-row { margin-bottom: 12px; }
-    .param-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin-bottom: 4px; gap: 6px; }
-    .param-val { font-family: monospace; color: var(--primary); }
-    input[type="range"], select, input[type="text"] {
-      width: 100%;
-      background: var(--card);
-      color: var(--fg);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 5px 8px;
-      font-size: 12px;
+    .project-title { font-weight: 600; color: var(--text); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
+      padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border);
     }
-    input[type="range"] { padding: 0; border: none; accent-color: var(--primary); }
-    .lock-btn {
-      background: transparent;
-      border: 1px solid var(--border);
-      color: var(--muted);
-      border-radius: 6px;
-      padding: 2px 6px;
-      font-size: 12px;
-      cursor: pointer;
+    .badge.ok { background: var(--ok-soft); border-color: rgba(34,197,94,0.4); color: var(--ok); }
+    .badge.fail { background: var(--fail-soft); border-color: rgba(239,68,68,0.45); color: var(--fail); }
+    .badge.neutral { background: var(--bg-panel); color: var(--text-muted); }
+
+    /* Main 3-Panel Studio */
+    .workspace-shell { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+    .projects-rail {
+      width: 224px; background: var(--bg-elev); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; flex-shrink: 0; transition: width 0.16s ease;
     }
-    .lock-btn.locked { border-color: var(--warn); color: var(--warn); }
-    .viewport-wrap {
-      position: relative;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      overflow: hidden;
-      height: 410px;
+    .projects-rail.collapsed { width: 0; overflow: hidden; border-right: none; }
+    .rail-header {
+      padding: 12px; display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid var(--border-soft);
     }
-    canvas { width: 100%; height: 100%; display: block; touch-action: none; }
-    .overlay-badge {
-      position: absolute;
-      top: 10px;
-      left: 10px;
-      background: rgba(17, 24, 39, 0.9);
-      border: 1px solid var(--border);
-      padding: 5px 10px;
-      border-radius: 8px;
-      font-size: 12px;
-      color: var(--muted);
+    .rail-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+    .proj-item {
+      width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px;
+      background: transparent; border: 1px solid transparent; display: flex; flex-direction: column; gap: 2px;
     }
-    .checks-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-      gap: 8px;
-      margin-top: 12px;
+    .proj-item:hover { background: var(--bg-hover); }
+    .proj-item.active { background: var(--accent-soft); border-color: var(--accent); }
+    .proj-item-name { font-weight: 600; font-size: 12.5px; }
+    .proj-item-meta { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Center + Right Split (swappable chat Left/Right) */
+    .studio-main { flex: 1; display: flex; min-width: 0; min-height: 0; }
+    .studio-main.chat-right { flex-direction: row-reverse; }
+
+    /* Chat Panel */
+    .chat-panel {
+      width: 390px; min-width: 320px; max-width: 440px;
+      background: var(--bg-elev); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; flex-shrink: 0;
     }
-    .check-card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px;
-      font-size: 12px;
+    .studio-main.chat-right .chat-panel { border-right: none; border-left: 1px solid var(--border); }
+    .chat-header {
+      padding: 10px 12px; border-bottom: 1px solid var(--border-soft);
+      display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
     }
-    .check-card.PASS { border-color: rgba(34, 197, 94, 0.5); }
-    .check-card.FAIL { border-color: var(--error); background: rgba(239, 68, 68, 0.08); }
-    .renders-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 8px;
-      margin-top: 12px;
+    .chat-controls { display: flex; align-items: center; gap: 6px; }
+    .compact-select {
+      background: var(--bg-panel); border: 1px solid var(--border); border-radius: 7px;
+      padding: 4px 8px; font-size: 12px; outline: none;
     }
-    .renders-grid img {
-      width: 100%;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      display: block;
+    .chat-messages {
+      flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 12px;
     }
-    .pin-card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px;
-      margin-bottom: 8px;
-      font-size: 12px;
+    .msg {
+      padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border-soft);
+      background: var(--bg-panel); display: flex; flex-direction: column; gap: 8px;
     }
-    .cmd-box {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px;
-      font-family: monospace;
-      font-size: 12px;
-      color: #93c5fd;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    .part-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .msg.user { background: var(--accent-soft); border-color: rgba(249,115,22,0.28); align-self: flex-end; max-width: 92%; }
+    html[data-theme="neutral_matte"] .msg.user { border-color: rgba(56,189,248,0.3); }
+    .msg.assistant { align-self: stretch; }
+    .msg-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--text-muted); }
+    .msg-body { white-space: pre-wrap; word-break: break-word; font-size: 12.8px; }
+    .step-list { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid var(--border-soft); }
+    .step-row { font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+    .step-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex-shrink: 0; }
+    .step-dot.warn { background: var(--warn); }
+    .msg-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
+    .mini-btn { font-size: 11px; padding: 3px 8px; border-radius: 6px; }
+    .suggestion-row { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip {
-      padding: 4px 8px;
-      border-radius: 6px;
-      font-size: 12px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      color: var(--fg);
-      cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 999px;
+      background: var(--accent-soft); border: 1px solid var(--accent); color: var(--accent-text); font-size: 11px;
     }
-    .chip.active { border-color: var(--primary); color: #93c5fd; }
+    .chip button { border: none; background: transparent; padding: 0 2px; font-size: 12px; color: inherit; }
+
+    .chat-composer {
+      padding: 10px 12px 12px; border-top: 1px solid var(--border); background: var(--bg-elev);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .composer-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .composer-box {
+      display: flex; flex-direction: column; gap: 6px; background: var(--bg-panel);
+      border: 1px solid var(--border); border-radius: 12px; padding: 8px;
+    }
+    .composer-box.drag-over { border-color: var(--accent); background: var(--accent-soft); }
+    .composer-box textarea {
+      width: 100%; min-height: 54px; max-height: 130px; resize: none;
+      background: transparent; border: none; outline: none; color: var(--text);
+    }
+    .composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .composer-left { display: flex; align-items: center; gap: 6px; }
+
+    /* 3D / Tab Stage */
+    .stage-panel {
+      flex: 1; position: relative; min-width: 0; display: flex; flex-direction: column;
+      background: radial-gradient(circle at 50% 35%, var(--stage-top), var(--stage-bot));
+      overflow: hidden;
+    }
+    .stage-tab { flex: 1; position: relative; display: none; min-height: 0; overflow: hidden; }
+    .stage-tab.active { display: flex; flex-direction: column; }
+
+    /* Empty Workspace State */
+    .empty-stage {
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; padding: 32px; gap: 14px;
+    }
+    .empty-icon {
+      width: 56px; height: 56px; border-radius: 16px; background: var(--accent-soft);
+      border: 1px solid var(--accent); display: grid; place-items: center; font-size: 24px; color: var(--accent-text);
+    }
+    .empty-ideas { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 560px; margin-top: 6px; }
+
+    /* Live 3D Viewport */
+    .viewport-wrap { flex: 1; position: relative; overflow: hidden; }
+    #canvas3d, #sketchCanvas {
+      position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+    }
+    #sketchCanvas { pointer-events: none; }
+    #sketchCanvas.drawing { pointer-events: auto; cursor: crosshair; }
+
+    /* Floating Overlays inside 3D */
+    .hud-tl {
+      position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 8px;
+      pointer-events: none; z-index: 5;
+    }
+    .hud-tl > * { pointer-events: auto; }
+    .hud-pill-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .hud-card {
+      background: rgba(20, 23, 29, 0.86); backdrop-filter: blur(10px);
+      border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; box-shadow: var(--shadow);
+    }
+    html[data-theme="neutral_matte"] .hud-card { background: rgba(26, 28, 33, 0.88); }
+
+    /* Collapsible Parts Drawer */
+    .parts-drawer { width: 228px; max-height: 290px; display: flex; flex-direction: column; gap: 6px; }
+    .parts-list { overflow-y: auto; display: flex; flex-direction: column; gap: 3px; max-height: 225px; }
+    .part-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 11.5px;
+    }
+    .part-row:hover { background: var(--bg-hover); }
+    .part-row.selected { background: var(--accent-soft); border: 1px solid var(--accent); }
+    .swatch-dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.25); }
+    .part-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .icon-mini { padding: 2px 5px; font-size: 11px; border-radius: 5px; background: transparent; border-color: transparent; }
+
+    /* 3D ViewCube Top-Right */
+    .hud-tr {
+      position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 5;
+    }
+    .viewcube {
+      display: grid; grid-template-columns: repeat(3, 34px); gap: 4px; padding: 6px;
+      background: rgba(20, 23, 29, 0.88); border: 1px solid var(--border); border-radius: 10px;
+    }
+    .viewcube button { padding: 4px 0; font-size: 10.5px; font-weight: 600; border-radius: 6px; }
+
+    /* Context-Only Selected Part Card (Bottom-Left) */
+    .hud-bl {
+      position: absolute; bottom: 72px; left: 12px; width: 270px; z-index: 6; display: none;
+    }
+    .hud-bl.visible { display: block; }
+    .slider-row { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+    .slider-label { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); }
+    .slider-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .swatch-grid { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+    .swatch-btn {
+      width: 22px; height: 22px; border-radius: 6px; padding: 0; border: 2px solid rgba(255,255,255,0.2);
+    }
+    .swatch-btn:hover { transform: scale(1.1); border-color: #fff; }
+
+    /* Bottom-Right Cutaway & Explode */
+    .hud-br {
+      position: absolute; bottom: 72px; right: 12px; width: 204px; z-index: 5;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+
+    /* Bottom-Center 6 Human Visual Guidance Tools Dock */
+    .tool-dock {
+      position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 4px; padding: 6px;
+      background: rgba(20, 23, 29, 0.92); backdrop-filter: blur(12px);
+      border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); z-index: 8;
+    }
+    .tool-btn {
+      display: flex; align-items: center; gap: 5px; padding: 6px 10px;
+      border-radius: 9px; font-size: 12px; font-weight: 500; border: 1px solid transparent; background: transparent;
+    }
+    .tool-btn.active { background: var(--accent); color: #0b0d10; font-weight: 700; }
+
+    /* Pencil Sub-bar */
+    .pencil-bar {
+      position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+      display: none; align-items: center; gap: 8px; z-index: 9;
+    }
+    .pencil-bar.visible { display: flex; }
+
+    /* Secondary Tab Views (Circuit, Parts & Cost, Checks) */
+    .tab-scroll { flex: 1; overflow-y: auto; padding: 20px 24px; max-width: 980px; width: 100%; margin: 0 auto; }
+    .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 12px; }
+    .info-card {
+      background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    table.clean { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    table.clean th, table.clean td {
+      text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border-soft); font-size: 12.5px;
+    }
+    table.clean th { color: var(--text-muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+
+    /* Modals (Settings, Home Gallery, Compare) */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.68); backdrop-filter: blur(6px);
+      display: none; align-items: center; justify-content: center; z-index: 40; padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 820px; max-height: 86vh; background: var(--bg-elev);
+      border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .modal-head {
+      padding: 14px 18px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .modal-tabs { display: flex; gap: 6px; padding: 10px 18px; border-bottom: 1px solid var(--border-soft); }
+    .modal-body { flex: 1; overflow-y: auto; padding: 16px 18px; }
+    .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .compare-canvas-box {
+      background: var(--stage-bot); border: 1px solid var(--border); border-radius: 12px; padding: 8px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .compare-canvas-box canvas { width: 100%; height: 240px; display: block; border-radius: 8px; }
+    .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+    .gallery-card {
+      background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px;
+      overflow: hidden; cursor: pointer; display: flex; flex-direction: column;
+    }
+    .gallery-card:hover { border-color: var(--accent); }
+    .gallery-thumb {
+      height: 118px; background: radial-gradient(circle at 50% 40%, #242b38, #111318);
+      display: grid; place-items: center; color: var(--text-muted); font-size: 12px; font-weight: 600;
+    }
+    .gallery-meta { padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+
+    /* Toast */
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; z-index: 60; padding: 9px 14px;
+      background: var(--bg-panel); border: 1px solid var(--accent); border-radius: 10px;
+      box-shadow: var(--shadow); display: none; font-size: 12.5px;
+    }
+    .toast.show { display: block; }
+    .muted { color: var(--text-muted); }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .text-input {
+      background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 10px; outline: none; width: 100%;
+    }
+    .text-input:focus { border-color: var(--accent); }
   </style>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <span>Tvashter Studio</span>
-      <span id="project-name" style="color: var(--muted); font-weight: 500;">Loading...</span>
-      <span id="ci-pill" class="pill">Checking...</span>
+<div class="app">
+  <!-- TOP CONTEXTUAL BAR -->
+  <header class="topbar">
+    <div class="brand-group">
+      <button class="ghost" id="toggleRailBtn" title="Toggle Projects Sidebar">☰</button>
+      <button class="brand-btn" id="openGalleryBtn" title="Studio Home Gallery">
+        <span class="brand-mark">T</span>
+        <span>Tvashter</span>
+      </button>
+      <span class="muted">/</span>
+      <span class="project-title" id="topProjectName">Loading...</span>
+      <span class="badge neutral" id="topStatusBadge">—</span>
     </div>
-    <div style="display:flex; gap:8px; flex-wrap:wrap;">
-      <button class="btn" onclick="refreshAll()">Refresh &amp; Rebuild</button>
-      <a class="btn" href="/api/export/glb" download>Export .GLB</a>
-      <a class="btn primary" href="/api/export/stl" download>Export .STL (3D Print)</a>
+
+    <nav class="center-pills" aria-label="Workspace Views">
+      <button class="pill active" data-tab="3d">3D</button>
+      <button class="pill" data-tab="circuit">Circuit</button>
+      <button class="pill" data-tab="bom">Parts &amp; Cost</button>
+      <button class="pill" data-tab="checks">Checks</button>
+    </nav>
+
+    <div class="right-actions">
+      <button class="pill" id="openCompareBtn">Compare</button>
+      <button class="pill" id="openSettingsBtn">Settings</button>
+      <a href="/api/export/glb" download style="text-decoration:none;"><button class="pill">GLB</button></a>
+      <a href="/api/export/stl" download style="text-decoration:none;"><button class="pill">STL</button></a>
+      <a href="/api/export/step" download style="text-decoration:none;"><button class="pill primary">STEP</button></a>
     </div>
   </header>
 
-  <div class="layout">
-    <!-- LEFT: Live Parameter Sliders + Human Locks -->
-    <aside>
-      <div class="section">
-        <h2>Shared Parameters (params.yaml)</h2>
-        <p style="font-size:12px; color:var(--muted); margin:0 0 10px 0;">
-          Drag sliders directly, or click Lock to stop AI CLIs from changing that dimension.
-        </p>
-        <div id="params-container"></div>
+  <!-- 3-PANEL STUDIO -->
+  <div class="workspace-shell">
+    <!-- PANEL 1: COLLAPSIBLE PROJECTS RAIL -->
+    <aside class="projects-rail" id="projectsRail">
+      <div class="rail-header">
+        <strong style="font-size:12px; letter-spacing:0.04em; text-transform:uppercase; color:var(--text-muted);">Projects</strong>
+        <button class="mini-btn primary" id="newProjectBtn">+ New</button>
       </div>
-
-      <div class="section" style="border-bottom:none;">
-        <h2>3D Cutaway View</h2>
-        <div class="param-head">
-          <span>Lift Top Lid &amp; Peek Inside</span>
-          <span id="cutaway-val" class="param-val">50%</span>
-        </div>
-        <input id="cutaway-slider" type="range" min="0" max="100" value="50" oninput="onCutawayChange()" />
+      <div class="rail-list" id="projectsList"></div>
+      <div style="padding:10px 12px; border-top:1px solid var(--border-soft); font-size:11px; color:var(--text-dim);" id="railFoot">
+        Metric (mm) • Local Engine
       </div>
     </aside>
 
-    <!-- CENTER: Live 3D Assembly + Hardware CI + Agent Renders -->
-    <main>
-      <div class="viewport-wrap">
-        <canvas id="canvas3d"></canvas>
-        <div class="overlay-badge">
-          Drag to rotate &bull; Selected: <strong id="sel-part" style="color:var(--fg);">battery_cell</strong>
+    <!-- PANELS 2 & 3: SWAPPABLE CHAT + LIVE WORKSPACE -->
+    <div class="studio-main" id="studioMain">
+      <!-- PANEL 2: SINGLE CONTINUOUS CHAT -->
+      <section class="chat-panel">
+        <div class="chat-header">
+          <div class="chat-controls">
+            <select id="providerSelect" class="compact-select" title="Active Frontier CLI Agent">
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex CLI</option>
+              <option value="agy">Antigravity CLI</option>
+            </select>
+            <select id="effortSelect" class="compact-select" title="Agent Effort / Speed">
+              <option value="fast">Fast</option>
+              <option value="balanced" selected>Balanced</option>
+              <option value="deep">Deep</option>
+            </select>
+          </div>
+          <div class="chat-controls">
+            <button class="mini-btn" id="secondOpinionBtn" title="Ask another AI agent to audit this design">2nd Opinion</button>
+            <button class="mini-btn ghost" id="swapSideBtn" title="Swap Chat Left / Right">⇄</button>
+          </div>
         </div>
-      </div>
 
-      <div style="margin-top:14px;">
-        <h2>Hardware CI — Deterministic Physical Checks</h2>
-        <div id="checks-grid" class="checks-grid"></div>
-      </div>
+        <div class="chat-messages" id="chatMessages"></div>
 
-      <div style="margin-top:16px;">
-        <h2>Agent Eyes — Auto-Rendered Inspection PNGs (.tvashter/renders/)</h2>
-        <div id="renders-grid" class="renders-grid"></div>
-      </div>
-    </main>
+        <div class="chat-composer">
+          <div class="composer-chips" id="guidanceChips"></div>
+          <div class="composer-box" id="composerDropZone">
+            <textarea id="chatInput" placeholder="Describe what to build, adjust, or fix... (or drop .STL / .STEP / .PDF here)"></textarea>
+            <div class="composer-bar">
+              <div class="composer-left">
+                <input type="file" id="fileImportInput" style="display:none;" accept=".stl,.step,.stp,.obj,.glb,.pdf,.png,.jpg" />
+                <button class="mini-btn ghost" id="uploadBtn" title="Import 3D model, datasheet, or photo">📎 Import</button>
+                <button class="mini-btn ghost" id="voiceBtn" title="Push-to-Talk Voice Input">🎙 Voice</button>
+              </div>
+              <button class="primary mini-btn" id="sendChatBtn">Send ↵</button>
+            </div>
+          </div>
+        </div>
+      </section>
 
-    <!-- RIGHT: Spatial Pins + Multi-CLI Agent Dock -->
-    <aside class="right">
-      <div class="section">
-        <h2>Drop a Spatial 3D Pin</h2>
-        <div id="part-chips" class="part-chips"></div>
-        <input id="pin-note" type="text" placeholder="e.g. Swap to bigger battery without hitting lid..." style="margin-bottom:8px;" />
-        <button class="btn primary" style="width:100%;" onclick="addPin()">Pin Comment to Selected Part</button>
-      </div>
+      <!-- PANEL 3: LIVE WORKSPACE -->
+      <main class="stage-panel">
+        <!-- TAB: 3D WORKSPACE -->
+        <div class="stage-tab active" id="tab-3d">
+          <!-- Empty state shown when project.built === false -->
+          <div class="empty-stage" id="emptyStage" style="display:none;">
+            <div class="empty-icon">❖</div>
+            <h2 style="margin:0; font-size:20px; font-weight:700;">Empty Studio Workspace</h2>
+            <p class="muted" style="max-width:440px; margin:0;">
+              No clutter or fake placeholder boxes. Describe the physical product you want in Chat, and Tvashter will engineer the 3D parts, clearances, and exports live.
+            </p>
+            <div class="empty-ideas">
+              <button class="pill" data-starter="Build a compact PETG smart air quality monitor with ESP32-S3, USB-C, and flat LiPo battery">Smart Air Monitor</button>
+              <button class="pill" data-starter="Design a rugged CNC Aluminum 6061 enclosure 84mm long with 18650 battery and auto-fit clearance">Aluminum 18650 Case</button>
+              <button class="pill" data-starter="Create a slim 74mm pocket sensor housing with 2.4mm walls and centered USB-C port">Slim Pocket Sensor</button>
+            </div>
+          </div>
 
-      <div class="section">
-        <h2>Open Spatial Pins</h2>
-        <div id="pins-list"></div>
-      </div>
+          <!-- Active Interactive 3D Viewport -->
+          <div class="viewport-wrap" id="viewportWrap">
+            <canvas id="canvas3d"></canvas>
+            <canvas id="sketchCanvas"></canvas>
 
-      <div class="section" style="border-bottom:none;">
-        <h2>Connected AI CLIs (Shared MCP)</h2>
-        <div id="cli-badges" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;"></div>
-        <p style="font-size:12px; color:var(--muted); margin:0 0 8px 0;">
-          Run any CLI in your project folder — all three share the exact same <code>tvashter_*</code> MCP tools:
-        </p>
-        <div id="cli-prompt" class="cmd-box"></div>
-      </div>
-    </aside>
+            <!-- Pencil Toolbar -->
+            <div class="hud-card pencil-bar" id="pencilBar">
+              <span style="font-weight:600; font-size:12px;">Pencil Overlay</span>
+              <input type="color" id="pencilColor" value="#f97316" style="width:24px; height:22px; border:none; background:none; padding:0;" />
+              <button class="mini-btn" id="pencilClearBtn">Clear</button>
+              <button class="mini-btn primary" id="pencilAttachBtn">Attach Sketch to Chat</button>
+              <button class="mini-btn ghost" id="pencilDoneBtn">Done</button>
+            </div>
+
+            <!-- Top-Left Viewport Controls & Collapsible Parts -->
+            <div class="hud-tl">
+              <div class="hud-pill-row">
+                <button class="mini-btn" id="togglePartsBtn">Parts ▾</button>
+                <button class="mini-btn" id="wireframeBtn">Wireframe</button>
+                <button class="mini-btn" id="xrayBtn">X-Ray</button>
+                <select id="scaleRefSelect" class="compact-select" title="Real-world scale reference">
+                  <option value="none">Scale Ref: None</option>
+                  <option value="hand">Ref: Human Hand</option>
+                  <option value="phone">Ref: Smartphone</option>
+                  <option value="mug">Ref: Coffee Mug</option>
+                  <option value="person">Ref: Person (1.7m)</option>
+                </select>
+              </div>
+              <div class="hud-card parts-drawer" id="partsDrawer" style="display:none;">
+                <div class="row-between">
+                  <strong style="font-size:11.5px; color:var(--text-muted);">PARTS (HIDE / LOCK)</strong>
+                  <span style="font-size:11px; color:var(--text-dim);" id="partsMetaDim">—</span>
+                </div>
+                <div class="parts-list" id="partsList"></div>
+              </div>
+              <div class="hud-card" id="rulerReadout" style="display:none; max-width:280px; font-size:12px;"></div>
+            </div>
+
+            <!-- Top-Right 3D ViewCube -->
+            <div class="hud-tr">
+              <div class="viewcube" aria-label="3D ViewCube">
+                <button data-view="iso">ISO</button>
+                <button data-view="top">TOP</button>
+                <button data-view="front">FRT</button>
+                <button data-view="left">LFT</button>
+                <button data-view="right">RGT</button>
+                <button data-view="back">BCK</button>
+              </div>
+              <div class="hud-card" style="font-size:11px; color:var(--text-muted);" id="metricsHud">
+                —
+              </div>
+            </div>
+
+            <!-- Bottom-Left Context-Only Part Inspector (2-4 Sliders + Material Swatches) -->
+            <div class="hud-card hud-bl" id="partInspector">
+              <div class="row-between">
+                <strong id="inspectorTitle" style="font-size:12.5px;">Selected Part</strong>
+                <button class="icon-mini" id="closeInspectorBtn">✕</button>
+              </div>
+              <div class="muted" style="font-size:11px;" id="inspectorSub">—</div>
+              <div id="inspectorSliders"></div>
+              <div style="margin-top:8px; font-size:11px; color:var(--text-muted);">Material Swatches</div>
+              <div class="swatch-grid" id="materialSwatches"></div>
+            </div>
+
+            <!-- Bottom-Right Cutaway & Explode -->
+            <div class="hud-card hud-br">
+              <div class="slider-row" style="margin-top:0;">
+                <div class="slider-label"><span>Cutaway Lid</span><span id="cutawayVal">0%</span></div>
+                <input type="range" id="cutawaySlider" min="0" max="100" value="0" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-label"><span>Explode Parts</span><span id="explodeVal">0%</span></div>
+                <input type="range" id="explodeSlider" min="0" max="100" value="0" />
+              </div>
+            </div>
+
+            <!-- Bottom-Center 6 Human Visual Guidance Tools -->
+            <div class="tool-dock" role="toolbar" aria-label="Human Visual Guidance Tools">
+              <button class="tool-btn active" data-tool="select" title="Smart Select part or face">✦ Select</button>
+              <button class="tool-btn" data-tool="pencil" title="Freehand draw over 3D model">✎ Pencil</button>
+              <button class="tool-btn" data-tool="pin" title="Drop numbered pins across angles">📍 Pin</button>
+              <button class="tool-btn" data-tool="area" title="Highlight a 3D region">▢ Area</button>
+              <button class="tool-btn" data-tool="move" title="Drag Move Ghost to guide part placement">✥ Move</button>
+              <button class="tool-btn" data-tool="ruler" title="Measure clearance between two parts">📏 Ruler</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: CIRCUIT -->
+        <div class="stage-tab" id="tab-circuit">
+          <div class="tab-scroll">
+            <div class="row-between" style="flex-wrap:wrap;">
+              <div>
+                <h2 style="margin:0; font-size:18px;">Electronics, Power &amp; Datasheets</h2>
+                <p class="muted" style="margin:4px 0 0;">Plain-English block connections synchronized with KiCad PCB, JLCPCB Fab Pack, and starter Firmware.</p>
+              </div>
+              <div class="row">
+                <button class="pill" id="ecadModeFastBtn">Fast Prototype</button>
+                <button class="pill" id="ecadModePcbBtn">Custom PCB</button>
+                <button class="pill primary" id="ecadBuildBtn">Build KiCad + JLCPCB</button>
+                <button class="pill" id="ecadFwBtn">Gen Firmware</button>
+              </div>
+            </div>
+            <div class="card-grid" id="ecadSummaryGrid"></div>
+            <div class="info-card" style="margin-top:12px;">
+              <strong>Plain-English Wiring &amp; Net Connections</strong>
+              <div id="ecadWiringList" class="muted" style="font-size:12px; display:flex; flex-direction:column; gap:4px; margin-top:4px;"></div>
+            </div>
+            <div class="info-card" style="margin-top:12px;">
+              <div class="row-between">
+                <strong>Local Datasheet Search (SQLite FTS5)</strong>
+                <div class="row" style="width:280px;">
+                  <input class="text-input" id="datasheetQuery" placeholder="Search ESP32-S3, SCD41, TP4056..." />
+                  <button class="mini-btn" id="datasheetSearchBtn">Search</button>
+                </div>
+              </div>
+              <div id="datasheetResults" style="margin-top:8px; display:flex; flex-direction:column; gap:6px;"></div>
+            </div>
+            <div class="card-grid" id="circuitCards"></div>
+          </div>
+        </div>
+
+        <!-- TAB: PARTS & COST -->
+        <div class="stage-tab" id="tab-bom">
+          <div class="tab-scroll">
+            <div class="row-between" style="flex-wrap:wrap;">
+              <div>
+                <h2 style="margin:0; font-size:18px;">Parts &amp; Multi-Tier Costed BOM</h2>
+                <p class="muted" style="margin:4px 0 0;">Live unit pricing across Qty 1 / 10 / 100 / 1000 + InvenTree export.</p>
+              </div>
+              <div class="row">
+                <select id="bomPresetSelect" class="compact-select">
+                  <option value="DEFAULT_FDM">Local FDM</option>
+                  <option value="JLCPCB_SLA">JLCPCB SLA</option>
+                  <option value="JLCPCB_MJF" selected>JLCPCB MJF</option>
+                  <option value="PCBWAY_FDM">PCBWay FDM</option>
+                  <option value="XOMETRY_CNC_3AXIS">Xometry CNC</option>
+                </select>
+                <span class="badge neutral" id="bomSummaryBadge">—</span>
+              </div>
+            </div>
+            <div class="card-grid" id="bomTierCards"></div>
+            <table class="clean">
+              <thead>
+                <tr><th>Item</th><th>SKU</th><th>Mass</th><th>Qty 1</th><th>Qty 100</th></tr>
+              </thead>
+              <tbody id="bomTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB: CHECKS -->
+        <div class="stage-tab" id="tab-checks">
+          <div class="tab-scroll">
+            <div class="row-between" style="flex-wrap:wrap;">
+              <div>
+                <h2 style="margin:0; font-size:18px;">Hardware CI &amp; Physics Simulations</h2>
+                <p class="muted" style="margin:4px 0 0;">Collisions, DFM overhangs, structural FEA stress, thermal comfort, and center-of-mass stability.</p>
+              </div>
+              <div class="row">
+                <button class="pill" id="runSimBtn">Run Physics Sim</button>
+                <button class="pill" id="renderStudioBtn">Studio Render</button>
+                <button class="pill primary" id="recheckBtn">Re-Run Checks</button>
+              </div>
+            </div>
+            <div class="card-grid" id="checksGrid"></div>
+            <div class="card-grid" id="simCardsGrid"></div>
+            <div id="simHeatmapWrap" style="margin-top:12px; display:none;">
+              <div class="compare-grid">
+                <div class="info-card">
+                  <strong>Structural Stress Heatmap</strong>
+                  <img id="stressHeatmapImg" alt="Structural Stress Heatmap" style="width:100%; border-radius:8px; margin-top:6px;" />
+                </div>
+                <div class="info-card">
+                  <strong>Enclosure Thermal Heatmap</strong>
+                  <img id="thermalHeatmapImg" alt="Thermal Heatmap" style="width:100%; border-radius:8px; margin-top:6px;" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
   </div>
+</div>
 
-  <script>
-    let snapshot = null;
-    let selectedPartId = 'battery_cell';
-    let cutawayPct = 50;
-    let yaw = -0.68;
-    let pitch = 0.48;
-    let dragging = false;
-    let lastX = 0, lastY = 0;
+<!-- MODAL: SETTINGS (T3-Code-Style) -->
+<div class="modal-backdrop" id="settingsModal">
+  <div class="modal">
+    <div class="modal-head">
+      <strong>Studio Settings</strong>
+      <button class="ghost" data-close-modal="settingsModal">✕</button>
+    </div>
+    <div class="modal-tabs">
+      <button class="pill active" data-settings-tab="providers">Providers</button>
+      <button class="pill" data-settings-tab="rules">My Design Rules</button>
+      <button class="pill" data-settings-tab="appearance">Appearance</button>
+      <button class="pill" data-settings-tab="access">Access &amp; Engine</button>
+    </div>
+    <div class="modal-body" id="settingsBody"></div>
+  </div>
+</div>
 
-    const canvas = document.getElementById('canvas3d');
-    const ctx = canvas.getContext('2d');
+<!-- MODAL: HOME GALLERY -->
+<div class="modal-backdrop" id="galleryModal">
+  <div class="modal">
+    <div class="modal-head">
+      <strong>Tvashter Studio — Projects Gallery</strong>
+      <div class="row">
+        <button class="primary mini-btn" id="galleryNewBtn">+ New Empty Project</button>
+        <button class="ghost" data-close-modal="galleryModal">✕</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div class="gallery-grid" id="galleryGrid"></div>
+    </div>
+  </div>
+</div>
 
-    async function fetchStatus() {
-      const res = await fetch('/api/status');
-      snapshot = await res.json();
-      renderUI();
-      draw3D();
-    }
-
-    async function refreshAll() {
-      const res = await fetch('/api/build', { method: 'POST' });
-      snapshot = await res.json();
-      renderUI();
-      draw3D();
-    }
-
-    async function updateParam(key, value) {
-      const res = await fetch('/api/params', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates: { [key]: value }, actor: 'human' })
-      });
-      if (res.ok) {
-        snapshot = await res.json();
-        renderUI();
-        draw3D();
-      }
-    }
-
-    async function toggleLock(key, currentLocked) {
-      const res = await fetch('/api/params/lock', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key, locked: !currentLocked })
-      });
-      if (res.ok) {
-        snapshot = await res.json();
-        renderUI();
-      }
-    }
-
-    async function addPin() {
-      const input = document.getElementById('pin-note');
-      const note = input.value.trim();
-      if (!note || !snapshot) return;
-      const part = snapshot.assembly.parts.find(p => p.part_id === selectedPartId);
-      const res = await fetch('/api/pins', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          part_id: selectedPartId,
-          note,
-          point_mm: part ? part.center_mm : [0, 0, 0],
-          semantic_tag: part ? part.semantic_tag : selectedPartId,
-          source_file: part ? part.source_file : 'mech/assembly.py'
-        })
-      });
-      if (res.ok) {
-        input.value = '';
-        await fetchStatus();
-      }
-    }
-
-    async function resolvePinUI(pinId) {
-      await fetch(`/api/pins/${pinId}/resolve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resolution_note: 'Resolved in Studio UI' })
-      });
-      await fetchStatus();
-    }
-
-    function onCutawayChange() {
-      cutawayPct = parseInt(document.getElementById('cutaway-slider').value, 10);
-      document.getElementById('cutaway-val').textContent = cutawayPct + '%';
-      draw3D();
-    }
-
-    function selectPart(pid) {
-      selectedPartId = pid;
-      document.getElementById('sel-part').textContent = pid;
-      renderPartChips();
-      draw3D();
-    }
-
-    function renderPartChips() {
-      if (!snapshot) return;
-      const wrap = document.getElementById('part-chips');
-      wrap.innerHTML = snapshot.assembly.parts.map(p =>
-        `<button class="chip ${p.part_id === selectedPartId ? 'active' : ''}" onclick="selectPart('${p.part_id}')">${p.part_id}</button>`
-      ).join('');
-    }
-
-    function renderUI() {
-      if (!snapshot) return;
-      document.getElementById('project-name').textContent = '/ ' + snapshot.project_name;
-      const pill = document.getElementById('ci-pill');
-      const v = snapshot.verification;
-      pill.className = 'pill ' + (v.passed ? 'pass' : 'fail');
-      pill.textContent = v.passed
-        ? `ALL CHECKS PASS (${v.total_mass_g}g | ~${v.estimated_print_minutes}m print)`
-        : `${v.fail_count} CHECK(S) FAILED`;
-
-      // Parameters
-      const pWrap = document.getElementById('params-container');
-      pWrap.innerHTML = Object.entries(snapshot.parameters).map(([key, spec]) => {
-        const locked = Boolean(spec.locked_by_human);
-        const label = spec.label || key;
-        const unit = spec.unit ? ' ' + spec.unit : '';
-        let control = '';
-        if (Array.isArray(spec.options)) {
-          control = `<select onchange="updateParam('${key}', this.value)">
-            ${spec.options.map(o => `<option value="${o}" ${o === spec.value ? 'selected' : ''}>${o}</option>`).join('')}
-          </select>`;
-        } else {
-          control = `<input type="range" min="${spec.min ?? 0}" max="${spec.max ?? 100}" step="${spec.step ?? 0.5}" value="${spec.value}"
-            onchange="updateParam('${key}', parseFloat(this.value))" />`;
-        }
-        return `<div class="param-row">
-          <div class="param-head">
-            <span>${label}</span>
-            <div style="display:flex; align-items:center; gap:6px;">
-              <span class="param-val">${spec.value}${unit}</span>
-              <button class="lock-btn ${locked ? 'locked' : ''}" onclick="toggleLock('${key}', ${locked})">
-                ${locked ? 'Locked' : 'Unlock'}
-              </button>
-            </div>
-          </div>
-          ${control}
-        </div>`;
-      }).join('');
-
-      // Checks
-      document.getElementById('checks-grid').innerHTML = v.checks.map(c => `
-        <div class="check-card ${c.status}">
-          <div style="display:flex; justify-content:space-between; font-weight:700; margin-bottom:4px;">
-            <span>${c.name}</span>
-            <span style="color:${c.status === 'PASS' ? 'var(--success)' : 'var(--error)'};">${c.status}</span>
-          </div>
-          <div style="color:var(--muted);">${c.summary}</div>
+<!-- MODAL: SIDE-BY-SIDE SYNCED 3D COMPARE -->
+<div class="modal-backdrop" id="compareModal">
+  <div class="modal" style="max-width:920px;">
+    <div class="modal-head">
+      <strong>Side-by-Side Synced 3D Compare</strong>
+      <button class="ghost" data-close-modal="compareModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="row-between" style="margin-bottom:12px;">
+        <div class="row">
+          <span class="muted">Compare Snapshot:</span>
+          <select id="compareSelect" class="compact-select"></select>
         </div>
-      `).join('');
+        <button class="mini-btn primary" id="compareRestoreBtn">Restore Selected Snapshot</button>
+      </div>
+      <div class="compare-grid">
+        <div class="compare-canvas-box">
+          <div class="row-between"><strong style="font-size:12px;" id="compareLeftLabel">Snapshot</strong><span class="muted" style="font-size:11px;">Drag to orbit both</span></div>
+          <canvas id="compareCanvasLeft" width="400" height="240"></canvas>
+        </div>
+        <div class="compare-canvas-box">
+          <div class="row-between"><strong style="font-size:12px;">Current Workspace</strong><span class="muted" style="font-size:11px;">Synced rotation</span></div>
+          <canvas id="compareCanvasRight" width="400" height="240"></canvas>
+        </div>
+      </div>
+      <div class="info-card" style="margin-top:12px;" id="compareDiffBox">
+        <span class="muted">Select a snapshot to view exact parameter and mass differences.</span>
+      </div>
+    </div>
+  </div>
+</div>
 
-      // Renders
-      const ts = Date.now();
-      document.getElementById('renders-grid').innerHTML = ['iso', 'cutaway', 'front', 'top'].map(name => `
-        <img src="/api/renders/${name}.png?t=${ts}" alt="${name} render" />
-      `).join('');
+<div class="toast" id="toast"></div>
 
-      // Part chips
-      renderPartChips();
+<script>
+(() => {
+  const S = {
+    data: null,
+    activeTab: "3d",
+    activeTool: "select",
+    selectedPartId: null,
+    rulerFirstPart: null,
+    hiddenParts: new Set(),
+    wireframe: false,
+    xray: false,
+    cutaway: 0,
+    explode: 0,
+    scaleRef: "none",
+    cam: { yaw: 0.68, pitch: 0.52, zoom: 1.0, panX: 0, panY: 0 },
+    compareCam: { yaw: 0.68, pitch: 0.52 },
+    compareSnapshotData: null,
+    pendingChips: [], // visual guidance chips attached to next chat send
+    areaDrag: null,
+    moveGhost: null,
+    sketchStrokes: [],
+    drawingStroke: null,
+    activeSettingsTab: "providers",
+    ws: null,
+  };
 
-      // Pins
-      const pinsWrap = document.getElementById('pins-list');
-      if (!snapshot.pins.length) {
-        pinsWrap.innerHTML = `<div style="font-size:12px; color:var(--muted);">No open pins. Click a part above and leave a note for Claude, Codex, or Antigravity!</div>`;
-      } else {
-        pinsWrap.innerHTML = snapshot.pins.map(pin => `
-          <div class="pin-card">
-            <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-              <strong>${pin.id} &bull; ${pin.part_id}</strong>
-              <button class="btn" style="padding:2px 6px;" onclick="resolvePinUI('${pin.id}')">Resolve</button>
-            </div>
-            <div style="color:var(--muted);">${pin.note}</div>
-          </div>
-        `).join('');
+  const $ = (id) => document.getElementById(id);
+  const toastEl = $("toast");
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => toastEl.classList.remove("show"), 3200);
+  }
+
+  function unitMode() {
+    return (S.data && S.data.appearance && (S.data.appearance.units_display || S.data.appearance.units)) || "mm";
+  }
+  function fmtLen(mm) {
+    if (unitMode() === "in") return (mm / 25.4).toFixed(2) + " in";
+    return Number(mm).toFixed(1) + " mm";
+  }
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: opts.body instanceof FormData ? {} : { "Content-Type": "application/json" },
+      ...opts,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(err.detail || res.statusText);
+    }
+    return res.json();
+  }
+
+  function applyAppearance(ap) {
+    if (!ap) return;
+    document.documentElement.setAttribute("data-theme", ap.theme || "obsidian_forge");
+    $("studioMain").classList.toggle("chat-right", ap.chat_side === "right");
+    const u = ap.units_display || ap.units || "mm";
+    $("railFoot").textContent = (u === "in" ? "Imperial (in)" : "Metric (mm)") + " • Local Engine";
+  }
+
+  async function refreshState() {
+    S.data = await api("/api/status");
+    renderAll();
+  }
+
+  function renderAll() {
+    if (!S.data) return;
+    const d = S.data;
+    applyAppearance(d.appearance);
+
+    $("topProjectName").textContent = d.project_name || "Untitled";
+    const badge = $("topStatusBadge");
+    if (d.is_empty) {
+      badge.className = "badge neutral";
+      badge.textContent = "Empty";
+    } else if (d.verification && d.verification.passed) {
+      badge.className = "badge ok";
+      badge.textContent = `✓ ${d.verification.pass_count}/${d.verification.checks.length} PASS`;
+    } else {
+      badge.className = "badge fail";
+      badge.textContent = `✕ ${d.verification.fail_count} ISSUE`;
+    }
+
+    renderProjectsRail();
+    renderChat();
+    renderGuidanceChips();
+    render3DVisibility();
+    renderPartsList();
+    renderInspector();
+    renderCircuitTab();
+    renderBomTab();
+    renderChecksTab();
+    draw3D();
+  }
+
+  function renderProjectsRail() {
+    const list = $("projectsList");
+    list.innerHTML = "";
+    const projects = (S.data && S.data.projects) || [];
+    for (const p of projects) {
+      const pPath = p.root || p.path;
+      const btn = document.createElement("button");
+      btn.className = "proj-item" + (pPath === S.data.project_root ? " active" : "");
+      btn.innerHTML = `<span class="proj-item-name">${escapeHtml(p.name)}</span><span class="proj-item-meta">${escapeHtml(p.template || "studio")}</span>`;
+      btn.onclick = async () => {
+        try {
+          S.selectedPartId = null;
+          S.data = await api("/api/projects/select", { method: "POST", body: JSON.stringify({ path: pPath }) });
+          renderAll();
+        } catch (e) { showToast(e.message); }
+      };
+      list.appendChild(btn);
+    }
+  }
+
+  function renderChat() {
+    const box = $("chatMessages");
+    box.innerHTML = "";
+    const msgs = (S.data && S.data.chat) || [];
+    if (!msgs.length) {
+      const welcome = document.createElement("div");
+      welcome.className = "msg assistant";
+      welcome.innerHTML = `
+        <div class="msg-head"><strong>Tvashter Creative Co-Founder</strong><span>Ready</span></div>
+        <div class="msg-body">Tell me what physical product you want to design, or use the 6 visual tools on the 3D canvas (Select, Pencil, Pin, Area, Move, Ruler) to guide any change.</div>
+      `;
+      box.appendChild(welcome);
+      return;
+    }
+    msgs.forEach((m, idx) => {
+      const div = document.createElement("div");
+      div.className = "msg " + (m.role === "user" ? "user" : "assistant");
+      const meta = m.metadata || {};
+      const stepsArr = Array.isArray(m.steps) && m.steps.length ? m.steps : (meta.steps || []);
+      let stepsHtml = "";
+      if (stepsArr.length) {
+        stepsHtml = `<div class="step-list">` + stepsArr.map(st =>
+          `<div class="step-row"><span class="step-dot ${st.status === "warn" ? "warn" : ""}"></span><span>${escapeHtml(st.title)}</span></div>`
+        ).join("") + `</div>`;
       }
+      let actionsHtml = "";
+      if (m.snapshot_id) {
+        actionsHtml += `
+          <div class="msg-actions">
+            <button class="mini-btn" data-restore="${escapeHtml(m.snapshot_id)}">↺ Restore This Version</button>
+            <button class="mini-btn ghost" data-compare="${escapeHtml(m.snapshot_id)}">Compare</button>
+          </div>`;
+      }
+      let suggHtml = "";
+      if (idx === msgs.length - 1 && Array.isArray(meta.suggestions) && meta.suggestions.length) {
+        suggHtml = `<div class="suggestion-row">` + meta.suggestions.map(s =>
+          `<button class="mini-btn ghost" style="border-color:var(--border);" data-sugg="${escapeHtml(s)}">${escapeHtml(s)}</button>`
+        ).join("") + `</div>`;
+      }
+      div.innerHTML = `
+        <div class="msg-head">
+          <strong>${m.role === "user" ? "You" : (m.provider || "Agent").toUpperCase()}</strong>
+          <span>${escapeHtml(m.effort || "")}</span>
+        </div>
+        <div class="msg-body">${escapeHtml(m.text || m.content || "")}</div>
+        ${stepsHtml}${actionsHtml}${suggHtml}
+      `;
+      box.appendChild(div);
+    });
+    box.querySelectorAll("[data-restore]").forEach(btn => {
+      btn.onclick = () => doRestoreSnapshot(btn.getAttribute("data-restore"));
+    });
+    box.querySelectorAll("[data-compare]").forEach(btn => {
+      btn.onclick = () => openCompareModal(btn.getAttribute("data-compare"));
+    });
+    box.querySelectorAll("[data-sugg]").forEach(btn => {
+      btn.onclick = () => sendChatText(btn.getAttribute("data-sugg"));
+    });
+    box.scrollTop = box.scrollHeight;
+  }
 
-      // Agent CLI status
-      const ac = snapshot.agent_configs || {};
-      document.getElementById('cli-badges').innerHTML = [
-        ['Claude CLI', ac.claude],
-        ['Codex CLI', ac.codex],
-        ['Antigravity CLI', ac.antigravity]
-      ].map(([name, ok]) => `<span class="pill ${ok ? 'pass' : ''}">${name}: ${ok ? 'Wired' : 'Run sync'}</span>`).join('');
-
-      const latestPin = snapshot.pins[0];
-      document.getElementById('cli-prompt').textContent = latestPin
-        ? `# Run in Claude / Codex / Antigravity CLI:\nCheck tvashter_get_pins() and resolve ${latestPin.id} (${latestPin.part_id}), then run tvashter_verify() and inspect .tvashter/renders/cutaway.png.`
-        : `# Run in Claude / Codex / Antigravity CLI:\nInspect tvashter_status() and tvashter_verify(), fix any failing checks without touching locked parameters, and render updated PNGs.`;
-    }
-
-    function projectPt(x, y, z, cx, cy, scale) {
-      const cyw = Math.cos(yaw), syw = Math.sin(yaw);
-      const x1 = x * cyw - y * syw;
-      const y1 = x * syw + y * cyw;
-      const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const z2 = z * cp - y1 * sp;
-      const depth = z * sp + y1 * cp;
-      return { x: cx + x1 * scale, y: cy - z2 * scale, depth };
-    }
-
-    function draw3D() {
-      if (!snapshot) return;
-      const rect = canvas.parentElement.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = rect.width * dpr;
-      canvas.height = rect.height * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      const W = rect.width, H = rect.height;
-      ctx.clearRect(0, 0, W, H);
-
-      // Grid
-      ctx.strokeStyle = 'rgba(51, 65, 85, 0.35)';
-      ctx.lineWidth = 1;
-      for (let gx = 0; gx < W; gx += 32) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
-      for (let gy = 0; gy < H; gy += 32) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
-
-      const env = snapshot.assembly.outer_envelope_mm;
-      const maxDim = Math.max(env.length_x, env.depth_y, env.height_z, 40);
-      const scale = Math.min(W, H) / (maxDim * 1.8);
-      const cx = W / 2, cy = H / 2 + 16;
-      const zMid = env.height_z / 2;
-      const colliding = new Set(snapshot.verification.colliding_part_ids || []);
-
-      const faces = [];
-      for (const p of snapshot.assembly.parts) {
-        if (cutawayPct > 25 && p.part_id === 'wall_front') continue;
-        const lift = p.cutaway_lift ? (cutawayPct / 100) * 26 : 0;
-        const layer = p.part_id === 'enclosure_base' ? 0 : ((p.cutaway_lift && cutawayPct > 20) ? 2 : 1);
-        const [x0, y0, rawZ0] = p.bounds_min_mm;
-        const [x1, y1, rawZ1] = p.bounds_max_mm;
-        const z0 = rawZ0 - zMid + lift;
-        const z1 = rawZ1 - zMid + lift;
-
-        const isHit = colliding.has(p.part_id);
-        const isSel = p.part_id === selectedPartId;
-        const fill = isHit ? '#ef4444' : p.color_hex;
-        const alpha = (p.cutaway_lift && cutawayPct > 20) ? 0.42 : 0.9;
-        const stroke = isSel ? '#60a5fa' : (isHit ? '#fecaca' : '#e2e8f0');
-
-        const quads = [
-          [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],
-          [[x0,y1,z0],[x1,y1,z0],[x1,y0,z0],[x0,y0,z0]],
-          [[x0,y1,z0],[x0,y1,z1],[x1,y1,z1],[x1,y1,z0]],
-          [[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],[x0,y0,z0]],
-          [[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]],
-          [[x0,y1,z0],[x0,y0,z0],[x0,y0,z1],[x0,y1,z1]],
-        ];
-
-        for (const q of quads) {
-          const pts = q.map(([vx, vy, vz]) => projectPt(vx, vy, vz, cx, cy, scale));
-          const avgD = pts.reduce((a, b) => a + b.depth, 0) / 4;
-          faces.push({ layer, avgD, pts, fill, alpha, stroke, lw: isSel ? 2.2 : 1.0 });
+  function renderGuidanceChips() {
+    const wrap = $("guidanceChips");
+    wrap.innerHTML = "";
+    const openPins = (S.data && S.data.pins) || [];
+    const items = [
+      ...openPins.map(p => ({
+        pin_id: p.id,
+        label: p.kind === "sketch" ? `✎ Sketch #${p.badge_number}` :
+               p.kind === "area" ? `▢ Area #${p.badge_number}` :
+               p.kind === "move_ghost" ? `✥ Move #${p.badge_number}` :
+               `📍 Pin #${p.badge_number}: ${p.part_id}`,
+        fromServer: true,
+      })),
+      ...S.pendingChips,
+    ];
+    items.forEach((chip, idx) => {
+      const el = document.createElement("span");
+      el.className = "chip";
+      el.innerHTML = `<span>${escapeHtml(chip.label)}</span><button title="Remove">×</button>`;
+      el.querySelector("button").onclick = async () => {
+        if (chip.fromServer) {
+          await api(`/api/pins/${chip.pin_id}/resolve`, { method: "POST", body: JSON.stringify({ resolution_note: "Dismissed" }) });
+          await refreshState();
+        } else {
+          S.pendingChips.splice(idx - openPins.length, 1);
+          renderGuidanceChips();
         }
-      }
+      };
+      wrap.appendChild(el);
+    });
+  }
 
-      faces.sort((a, b) => (a.layer - b.layer) || (a.avgD - b.avgD));
-      for (const f of faces) {
-        ctx.beginPath();
-        ctx.moveTo(f.pts[0].x, f.pts[0].y);
-        for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i].x, f.pts[i].y);
-        ctx.closePath();
+  function render3DVisibility() {
+    const isEmpty = Boolean(S.data && S.data.is_empty);
+    $("emptyStage").style.display = isEmpty ? "flex" : "none";
+    $("viewportWrap").style.display = isEmpty ? "none" : "block";
+    if (!isEmpty && S.data.assembly) {
+      const env = S.data.assembly.outer_envelope_mm;
+      $("metricsHud").textContent = `${fmtLen(env.length_x)} × ${fmtLen(env.depth_y)} × ${fmtLen(env.height_z)}  •  ${S.data.assembly.total_mass_g} g`;
+      $("partsMetaDim").textContent = `${S.data.assembly.part_count} parts`;
+    }
+  }
+
+  function renderPartsList() {
+    const list = $("partsList");
+    list.innerHTML = "";
+    const parts = (S.data && S.data.assembly && S.data.assembly.parts) || [];
+    for (const p of parts) {
+      const row = document.createElement("div");
+      row.className = "part-row" + (S.selectedPartId === p.part_id ? " selected" : "");
+      const hidden = S.hiddenParts.has(p.part_id);
+      row.innerHTML = `
+        <span class="swatch-dot" style="background:${p.color_hex}"></span>
+        <span class="part-name" style="opacity:${hidden ? 0.4 : 1}">${escapeHtml(p.label)}</span>
+        <button class="icon-mini" data-eye="${p.part_id}" title="Hide/Show">${hidden ? "◌" : "👁"}</button>
+        <button class="icon-mini" data-lock="${p.part_id}" title="Human Lock">${p.locked_by_human ? "🔒" : "🔓"}</button>
+      `;
+      row.onclick = (e) => {
+        if (e.target.closest("button")) return;
+        S.selectedPartId = p.part_id;
+        renderPartsList();
+        renderInspector();
+        draw3D();
+      };
+      row.querySelector("[data-eye]").onclick = () => {
+        if (S.hiddenParts.has(p.part_id)) S.hiddenParts.delete(p.part_id);
+        else S.hiddenParts.add(p.part_id);
+        renderPartsList();
+        draw3D();
+      };
+      row.querySelector("[data-lock]").onclick = async () => {
+        const key = p.category === "enclosure" ? "case_length_mm" : "pcb_standoff_mm";
+        const cur = S.data.parameters && S.data.parameters[key] && S.data.parameters[key].locked_by_human;
+        S.data = await api("/api/params/lock", { method: "POST", body: JSON.stringify({ key, locked: !cur }) });
+        showToast((!cur ? "Locked " : "Unlocked ") + key);
+        renderAll();
+      };
+      list.appendChild(row);
+    }
+  }
+
+  function renderInspector() {
+    const card = $("partInspector");
+    const parts = (S.data && S.data.assembly && S.data.assembly.parts) || [];
+    const part = parts.find(p => p.part_id === S.selectedPartId);
+    if (!part || S.data.is_empty) {
+      card.classList.remove("visible");
+      return;
+    }
+    card.classList.add("visible");
+    $("inspectorTitle").textContent = part.label;
+    $("inspectorSub").textContent = `${fmtLen(part.size_mm[0])} × ${fmtLen(part.size_mm[1])} × ${fmtLen(part.size_mm[2])} • ${part.mass_g} g`;
+
+    // Context-only 2-4 relevant sliders
+    const slidersBox = $("inspectorSliders");
+    slidersBox.innerHTML = "";
+    const params = S.data.parameters || {};
+    let keys = ["case_length_mm", "case_depth_mm", "case_height_mm", "wall_thickness_mm"];
+    if (part.category === "electronics" || part.category === "fastener") keys = ["pcb_standoff_mm", "case_height_mm"];
+    if (part.category === "port") keys = ["usbc_cutout_z_offset_mm", "pcb_standoff_mm"];
+    if (part.category === "power") keys = ["battery_type", "case_height_mm", "case_depth_mm"];
+
+    for (const key of keys) {
+      const spec = params[key];
+      if (!spec) continue;
+      const row = document.createElement("div");
+      row.className = "slider-row";
+      if (Array.isArray(spec.options)) {
+        row.innerHTML = `<div class="slider-label"><span>${escapeHtml(spec.label || key)}</span><span>${spec.locked_by_human ? "🔒" : ""}</span></div>`;
+        const sel = document.createElement("select");
+        sel.className = "compact-select";
+        for (const opt of spec.options) {
+          const o = document.createElement("option");
+          o.value = opt; o.textContent = opt;
+          if (opt === spec.value) o.selected = true;
+          sel.appendChild(o);
+        }
+        sel.onchange = async () => {
+          S.data = await api("/api/params", { method: "POST", body: JSON.stringify({ updates: { [key]: sel.value }, actor: "human" }) });
+          renderAll();
+        };
+        row.appendChild(sel);
+      } else {
+        const valText = spec.unit === "mm" ? fmtLen(spec.value) : String(spec.value);
+        row.innerHTML = `<div class="slider-label"><span>${escapeHtml(spec.label || key)}</span><span id="sv-${key}">${valText}</span></div>`;
+        const inp = document.createElement("input");
+        inp.type = "range";
+        inp.min = spec.min; inp.max = spec.max; inp.step = spec.step || 0.5; inp.value = spec.value;
+        inp.oninput = () => { $(`sv-${key}`).textContent = spec.unit === "mm" ? fmtLen(inp.value) : inp.value; };
+        inp.onchange = async () => {
+          S.data = await api("/api/params", { method: "POST", body: JSON.stringify({ updates: { [key]: Number(inp.value) }, actor: "human" }) });
+          renderAll();
+        };
+        row.appendChild(inp);
+      }
+      slidersBox.appendChild(row);
+    }
+
+    // Material Swatches
+    const swBox = $("materialSwatches");
+    swBox.innerHTML = "";
+    const swatches = (S.data && S.data.material_swatches) || {};
+    for (const [swKey, sw] of Object.entries(swatches)) {
+      const b = document.createElement("button");
+      b.className = "swatch-btn";
+      b.style.background = sw.color_hex;
+      b.title = `${sw.label} (${sw.density_g_cm3} g/cm³)`;
+      b.onclick = async () => {
+        S.data = await api("/api/parts/material", { method: "POST", body: JSON.stringify({ part_id: part.part_id, swatch: swKey }) });
+        showToast(`Applied ${sw.label} to ${part.label}`);
+        renderAll();
+      };
+      swBox.appendChild(b);
+    }
+  }
+
+  async function loadDatasheets(q = "") {
+    try {
+      const res = await api(`/api/ecad/datasheets?q=${encodeURIComponent(q)}`);
+      const box = $("datasheetResults");
+      box.innerHTML = (res.results || []).slice(0, 5).map(r => `
+        <div style="padding:6px 8px; border-radius:8px; background:var(--bg-elev); border:1px solid var(--border-soft);">
+          <div class="row-between"><strong>${escapeHtml(r.part_number)}</strong><span class="muted" style="font-size:11px;">${escapeHtml(r.vendor)} • ${escapeHtml(r.supply_v || r.category)}</span></div>
+          <div class="muted" style="font-size:11.5px; margin-top:2px;">${escapeHtml(r.summary)}</div>
+        </div>
+      `).join("") || `<span class="muted">No matching datasheet entries.</span>`;
+    } catch (_) {}
+  }
+
+  async function renderCircuitTab() {
+    const grid = $("circuitCards");
+    const sumGrid = $("ecadSummaryGrid");
+    const wireBox = $("ecadWiringList");
+    try {
+      const ec = await api("/api/ecad/status");
+      const diag = ec.diagram || {};
+      const ver = ec.verification || {};
+      const pwr = ec.power || {};
+      const mode = diag.mode || "fast_prototype";
+      $("ecadModeFastBtn").classList.toggle("active", mode === "fast_prototype");
+      $("ecadModePcbBtn").classList.toggle("active", mode === "custom_pcb");
+
+      sumGrid.innerHTML = `
+        <div class="info-card">
+          <div class="row-between"><strong>Electrical Safety</strong><span class="badge ${ver.passed ? "ok" : "fail"}">${ver.passed ? "PASS" : "FAIL"}</span></div>
+          <div class="muted" style="font-size:12px;">${(ver.checks || []).map(c => `${c.status === "PASS" ? "✓" : "✕"} ${escapeHtml(c.name)}`).join(" • ")}</div>
+        </div>
+        <div class="info-card">
+          <div class="row-between"><strong>Battery &amp; Runtime</strong><span class="badge neutral">${escapeHtml(pwr.battery_type || "")}</span></div>
+          <div style="font-size:15px; font-weight:700;">${pwr.estimated_runtime_hours || 0} hrs (${pwr.estimated_runtime_days || 0} days)</div>
+          <div class="muted" style="font-size:11.5px;">Charge: ${pwr.estimated_charge_hours || 0}h • Heat: ${pwr.steady_heat_watts || 0}W (${pwr.charging_peak_heat_watts || 0}W charging)</div>
+        </div>
+      `;
+      wireBox.innerHTML = (ec.wiring_guide || []).map(line => `<div>${escapeHtml(line)}</div>`).join("");
+
+      grid.innerHTML = "";
+      for (const b of (diag.blocks || [])) {
+        const c = document.createElement("div");
+        c.className = "info-card";
+        c.innerHTML = `
+          <div class="row-between"><strong>${escapeHtml(b.name)}</strong><span class="badge neutral">${escapeHtml(b.designator || b.role)}</span></div>
+          <div class="muted" style="font-size:12px;">${mode === "fast_prototype" ? "Module: " + escapeHtml(b.dev_module || "") : "SMD Part: " + escapeHtml(b.pcb_part || "") + " (" + escapeHtml(b.lcsc || "") + ")"}</div>
+          <div class="muted" style="font-size:11.5px;">Rail: ${b.voltage_v}V (max ${b.max_voltage_v}V) • Draw: ${b.active_ma}mA</div>
+        `;
+        grid.appendChild(c);
+      }
+      if (!renderCircuitTab._bound) {
+        renderCircuitTab._bound = true;
+        $("ecadModeFastBtn").onclick = async () => { await api("/api/ecad/mode", { method: "POST", body: JSON.stringify({ mode: "fast_prototype" }) }); showToast("Switched to Fast Prototype Mode"); renderCircuitTab(); };
+        $("ecadModePcbBtn").onclick = async () => { await api("/api/ecad/mode", { method: "POST", body: JSON.stringify({ mode: "custom_pcb" }) }); showToast("Upgraded to Custom PCB Mode"); renderCircuitTab(); };
+        $("ecadBuildBtn").onclick = async () => { const r = await api("/api/ecad/build", { method: "POST" }); showToast(`Generated ${r.kicad_pcb} + JLCPCB Fab Pack!`); renderCircuitTab(); };
+        $("ecadFwBtn").onclick = async () => { const r = await api("/api/ecad/firmware", { method: "POST" }); showToast(`Generated synced firmware (${r.pin_map_h})`); };
+        $("datasheetSearchBtn").onclick = () => loadDatasheets($("datasheetQuery").value);
+        $("datasheetQuery").addEventListener("keydown", (e) => { if (e.key === "Enter") loadDatasheets($("datasheetQuery").value); });
+        loadDatasheets("");
+      }
+    } catch (_) {}
+  }
+
+  async function renderBomTab() {
+    const body = $("bomTableBody");
+    const tierBox = $("bomTierCards");
+    const preset = $("bomPresetSelect") ? $("bomPresetSelect").value : "JLCPCB_MJF";
+    if (!renderBomTab._bound && $("bomPresetSelect")) {
+      renderBomTab._bound = true;
+      $("bomPresetSelect").onchange = () => renderBomTab();
+    }
+    try {
+      const bom = await api(`/api/bom?preset=${encodeURIComponent(preset)}`);
+      const t = bom.tiers || {};
+      $("bomSummaryBadge").textContent = `${bom.item_count} items • ${bom.total_mass_g} g`;
+      tierBox.innerHTML = [
+        ["Prototype (Qty 1)", t.qty_1_unit_usd],
+        ["Small Batch (Qty 10)", t.qty_10_unit_usd],
+        ["Pilot Run (Qty 100)", t.qty_100_unit_usd],
+        ["Production (Qty 1000)", t.qty_1000_unit_usd],
+      ].map(([lbl, price]) => `
+        <div class="info-card">
+          <span class="muted" style="font-size:11.5px;">${lbl}</span>
+          <strong style="font-size:18px;">$${Number(price || 0).toFixed(2)} <span class="muted" style="font-size:11px;font-weight:400;">/ unit</span></strong>
+        </div>
+      `).join("");
+      body.innerHTML = "";
+      for (const it of (bom.items || [])) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${escapeHtml(it.name)}</td>
+          <td><code>${escapeHtml(it.sku)}</code></td>
+          <td>${it.mass_g} g</td>
+          <td>$${Number(it.unit_cost_q1_usd).toFixed(2)}</td>
+          <td>$${Number(it.unit_cost_q100_usd).toFixed(2)}</td>
+        `;
+        body.appendChild(tr);
+      }
+    } catch (_) {}
+  }
+
+  async function runPhysicsSimUI() {
+    try {
+      const sim = await api("/api/sim/run");
+      const grid = $("simCardsGrid");
+      const cards = [
+        ["Structural FEA", sim.structural],
+        ["Thermal Network", sim.thermal],
+        ["CoM & Kinematics", sim.kinematics],
+      ];
+      grid.innerHTML = cards.map(([title, obj]) => `
+        <div class="info-card">
+          <div class="row-between"><strong>${title}</strong><span class="badge ${obj && obj.passed ? "ok" : "fail"}">${obj && obj.passed ? "PASS" : "WARN"}</span></div>
+          <div class="muted" style="font-size:12px;">${escapeHtml(obj ? obj.summary : "")}</div>
+        </div>
+      `).join("");
+      const ts = Date.now();
+      $("stressHeatmapImg").src = `/api/renders/stress_heatmap.png?t=${ts}`;
+      $("thermalHeatmapImg").src = `/api/renders/thermal_heatmap.png?t=${ts}`;
+      $("simHeatmapWrap").style.display = "block";
+    } catch (e) { showToast("Simulation error: " + e.message); }
+  }
+
+  function renderChecksTab() {
+    const grid = $("checksGrid");
+    grid.innerHTML = "";
+    const checks = (S.data && S.data.verification && S.data.verification.checks) || [];
+    for (const ch of checks) {
+      const card = document.createElement("div");
+      card.className = "info-card";
+      const cls = ch.status === "PASS" ? "ok" : (ch.status === "FAIL" ? "fail" : "neutral");
+      card.innerHTML = `
+        <div class="row-between"><strong>${escapeHtml(ch.name)}</strong><span class="badge ${cls}">${escapeHtml(ch.status)}</span></div>
+        <div class="muted" style="font-size:12px;">${escapeHtml(ch.summary)}</div>
+      `;
+      grid.appendChild(card);
+    }
+    if (!renderChecksTab._bound) {
+      renderChecksTab._bound = true;
+      $("runSimBtn").onclick = () => { showToast("Running Structural, Thermal & Kinematics simulations..."); runPhysicsSimUI(); };
+      $("renderStudioBtn").onclick = async () => {
+        const res = await api("/api/renders/studio", { method: "POST" });
+        showToast(`Rendered ${res.hero_png} (${res.engine})`);
+      };
+    }
+  }
+
+  // ===================== 3D PROJECTION & STUDIO CANVAS RENDERER =====================
+  function project3D(x, y, z, yaw, pitch, cx, cy, scale) {
+    const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
+    const x1 = x * cyaw - y * syaw;
+    const y1 = x * syaw + y * cyaw;
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const z2 = z * cp - y1 * sp;
+    const depth = z * sp + y1 * cp;
+    return [cx + x1 * scale, cy - z2 * scale, depth];
+  }
+
+  function shadeHex(hex, factor) {
+    const h = (hex || "#64748b").replace("#", "");
+    const r = Math.min(255, Math.max(0, Math.round(parseInt(h.slice(0, 2), 16) * factor)));
+    const g = Math.min(255, Math.max(0, Math.round(parseInt(h.slice(2, 4), 16) * factor)));
+    const b = Math.min(255, Math.max(0, Math.round(parseInt(h.slice(4, 6), 16) * factor)));
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function drawAssemblyOnCanvas(canvas, assembly, cam, opts = {}) {
+    if (!canvas || !assembly) return [];
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(100, Math.round(rect.width || canvas.width));
+    const h = Math.max(100, Math.round(rect.height || canvas.height));
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const env = assembly.outer_envelope_mm || { length_x: 80, depth_y: 60, height_z: 25 };
+    const maxDim = Math.max(env.length_x || 80, env.depth_y || 60, env.height_z || 25, 40);
+    const scale = (Math.min(w, h) / (maxDim * 2.15)) * (cam.zoom || 1.0);
+    const cx = w * 0.5 + (cam.panX || 0);
+    const cy = h * 0.56 + (cam.panY || 0);
+    const zMid = (env.height_z || 24) / 2.0;
+
+    // 1. Numbered cm/mm Ground Grid on z = -zMid
+    ctx.strokeStyle = "rgba(255,255,255,0.075)";
+    ctx.lineWidth = 1;
+    ctx.fillStyle = "rgba(156,163,175,0.55)";
+    ctx.font = "10px Inter, sans-serif";
+    const gridSpan = 100;
+    const gridStep = 20;
+    for (let g = -gridSpan; g <= gridSpan; g += gridStep) {
+      const a = project3D(g, -gridSpan, -zMid, cam.yaw, cam.pitch, cx, cy, scale);
+      const b = project3D(g, gridSpan, -zMid, cam.yaw, cam.pitch, cx, cy, scale);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      const c = project3D(-gridSpan, g, -zMid, cam.yaw, cam.pitch, cx, cy, scale);
+      const d = project3D(gridSpan, g, -zMid, cam.yaw, cam.pitch, cx, cy, scale);
+      ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.stroke();
+      if (g !== 0 && g % 40 === 0 && !opts.compact) {
+        const lbl = unitMode() === "in" ? (g / 25.4).toFixed(1) + '"' : (g / 10) + "cm";
+        ctx.fillText(lbl, a[0] + 3, a[1] - 2);
+      }
+    }
+
+    // 2. Real-World Scale Ref Silhouette
+    if (opts.scaleRef && opts.scaleRef !== "none") {
+      const refs = {
+        hand: { label: "Hand (180mm)", size: [85, 180, 22], x: env.length_x / 2 + 65 },
+        phone: { label: "Phone (147×71mm)", size: [71, 147, 8], x: env.length_x / 2 + 58 },
+        mug: { label: "Mug (82×95mm)", size: [82, 82, 95], x: env.length_x / 2 + 65 },
+        person: { label: "Person (1700mm)", size: [420, 240, 1700], x: env.length_x / 2 + 260 },
+      };
+      const rf = refs[opts.scaleRef];
+      if (rf) {
+        const [rx, ry, rz] = rf.size;
+        const x0 = rf.x - rx / 2, x1 = rf.x + rx / 2, y0 = -ry / 2, y1 = ry / 2, z0 = -zMid, z1 = -zMid + rz;
+        const corners = [
+          [x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],
+          [x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],
+        ].map(pt => project3D(pt[0], pt[1], pt[2], cam.yaw, cam.pitch, cx, cy, scale));
+        const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+        ctx.save();
+        ctx.strokeStyle = "rgba(148,163,184,0.38)";
+        ctx.setLineDash([4, 4]);
+        for (const [i, j] of edges) {
+          ctx.beginPath(); ctx.moveTo(corners[i][0], corners[i][1]); ctx.lineTo(corners[j][0], corners[j][1]); ctx.stroke();
+        }
+        ctx.fillStyle = "rgba(148,163,184,0.75)";
+        ctx.fillText(rf.label, corners[4][0], corners[4][1] - 6);
+        ctx.restore();
+      }
+    }
+
+    // 3. Solids sorted by layered painter's sort
+    const colliding = new Set(opts.collidingIds || []);
+    const hidden = opts.hiddenParts || new Set();
+    const cutAmt = (opts.cutaway || 0) / 100.0;
+    const expAmt = (opts.explode || 0) / 100.0;
+    const faces = [];
+    const hitBoxes = [];
+
+    for (const p of assembly.parts || []) {
+      if (hidden.has(p.part_id)) continue;
+      if (cutAmt > 0.35 && p.part_id === "wall_front") continue;
+      let [x0, y0, z0] = p.bounds_min_mm;
+      let [x1, y1, z1] = p.bounds_max_mm;
+      const ex = p.center_mm[0] * expAmt * 0.55;
+      const ey = p.center_mm[1] * expAmt * 0.55;
+      const ez = (p.center_mm[2] - zMid) * expAmt * 0.85 + (p.cutaway_lift ? cutAmt * 26.0 : 0.0);
+      x0 += ex; x1 += ex; y0 += ey; y1 += ey; z0 = z0 - zMid + ez; z1 = z1 - zMid + ez;
+
+      const layer = p.part_id === "enclosure_base" ? 0 : (p.cutaway_lift && cutAmt > 0.05 ? 2 : 1);
+      const isHit = colliding.has(p.part_id);
+      const isSel = opts.selectedPartId === p.part_id;
+      const baseColor = isHit ? "#ef4444" : p.color_hex;
+      const alpha = opts.xray ? 0.32 : (p.cutaway_lift && cutAmt > 0.1 ? 0.52 : 0.94);
+
+      const quads = [
+        [1.14, [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]]],
+        [0.64, [[x0,y1,z0],[x1,y1,z0],[x1,y0,z0],[x0,y0,z0]]],
+        [0.92, [[x0,y1,z0],[x0,y1,z1],[x1,y1,z1],[x1,y1,z0]]],
+        [0.74, [[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],[x0,y0,z0]]],
+        [0.84, [[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]]],
+        [1.00, [[x0,y1,z0],[x0,y0,z0],[x0,y0,z1],[x0,y1,z1]]],
+      ];
+      let minSx = 1e9, maxSx = -1e9, minSy = 1e9, maxSy = -1e9, avgD = 0;
+      for (const [k, verts] of quads) {
+        const proj = verts.map(v => project3D(v[0], v[1], v[2], cam.yaw, cam.pitch, cx, cy, scale));
+        const depth = (proj[0][2] + proj[1][2] + proj[2][2] + proj[3][2]) / 4;
+        avgD += depth;
+        for (const pt of proj) {
+          minSx = Math.min(minSx, pt[0]); maxSx = Math.max(maxSx, pt[0]);
+          minSy = Math.min(minSy, pt[1]); maxSy = Math.max(maxSy, pt[1]);
+        }
+        faces.push({
+          layer, depth, proj, partId: p.part_id,
+          fill: shadeHex(baseColor, k),
+          stroke: isSel ? "#f97316" : (isHit ? "#fecaca" : "rgba(226,232,240,0.28)"),
+          lineWidth: isSel ? 1.8 : 0.85,
+          alpha,
+        });
+      }
+      hitBoxes.push({ part: p, minSx, maxSx, minSy, maxSy, depth: avgD / 6 });
+    }
+
+    faces.sort((a, b) => (a.layer - b.layer) || (a.depth - b.depth));
+    for (const f of faces) {
+      ctx.beginPath();
+      ctx.moveTo(f.proj[0][0], f.proj[0][1]);
+      for (let i = 1; i < 4; i++) ctx.lineTo(f.proj[i][0], f.proj[i][1]);
+      ctx.closePath();
+      if (!opts.wireframe) {
         ctx.globalAlpha = f.alpha;
         ctx.fillStyle = f.fill;
         ctx.fill();
-        ctx.globalAlpha = 0.95;
-        ctx.strokeStyle = f.stroke;
-        ctx.lineWidth = f.lw;
-        ctx.stroke();
       }
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = 1.0;
+      ctx.strokeStyle = opts.wireframe ? f.fill : f.stroke;
+      ctx.lineWidth = f.lineWidth;
+      ctx.stroke();
     }
 
-    canvas.addEventListener('pointerdown', e => {
-      dragging = true; lastX = e.clientX; lastY = e.clientY;
-      canvas.setPointerCapture(e.pointerId);
-    });
-    canvas.addEventListener('pointermove', e => {
-      if (!dragging) return;
-      yaw += (e.clientX - lastX) * 0.012;
-      pitch = Math.max(-1.3, Math.min(1.4, pitch + (e.clientY - lastY) * 0.012));
-      lastX = e.clientX; lastY = e.clientY;
-      draw3D();
-    });
-    canvas.addEventListener('pointerup', () => { dragging = false; });
-    window.addEventListener('resize', draw3D);
+    // 4. Draw numbered 3D Pins
+    const pins = opts.pins || [];
+    for (const pin of pins) {
+      if (!pin.point_mm || pin.point_mm.length < 3) continue;
+      const pt = project3D(pin.point_mm[0], pin.point_mm[1], pin.point_mm[2] - zMid, cam.yaw, cam.pitch, cx, cy, scale);
+      ctx.beginPath();
+      ctx.arc(pt[0], pt[1], 11, 0, Math.PI * 2);
+      ctx.fillStyle = "#f97316";
+      ctx.fill();
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = "#0b0d10";
+      ctx.font = "bold 11px Inter, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(pin.badge_number || 1), pt[0], pt[1]);
+    }
 
-    fetchStatus();
-  </script>
+    // 5. Area Highlighter active box or Move Ghost overlay
+    if (opts.areaDrag) {
+      const a = opts.areaDrag;
+      ctx.save();
+      ctx.fillStyle = "rgba(249,115,22,0.18)";
+      ctx.strokeStyle = "#f97316";
+      ctx.setLineDash([5, 4]);
+      ctx.fillRect(a.x0, a.y0, a.x1 - a.x0, a.y1 - a.y0);
+      ctx.strokeRect(a.x0, a.y0, a.x1 - a.x0, a.y1 - a.y0);
+      ctx.restore();
+    }
+    if (opts.moveGhost) {
+      const mg = opts.moveGhost;
+      ctx.save();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.fillStyle = "rgba(56,189,248,0.22)";
+      ctx.setLineDash([4, 4]);
+      ctx.fillRect(mg.x - 24, mg.y - 16, 48, 32);
+      ctx.strokeRect(mg.x - 24, mg.y - 16, 48, 32);
+      ctx.fillStyle = "#bae6fd";
+      ctx.font = "11px Inter, sans-serif";
+      ctx.fillText(`Δ(${mg.dxMm.toFixed(1)}, ${mg.dzMm.toFixed(1)}) mm`, mg.x - 26, mg.y - 22);
+      ctx.restore();
+    }
+
+    ctx.restore();
+    return hitBoxes;
+  }
+
+  let lastHitBoxes = [];
+  function draw3D() {
+    if (!S.data || S.data.is_empty || !S.data.assembly) return;
+    lastHitBoxes = drawAssemblyOnCanvas($("canvas3d"), S.data.assembly, S.cam, {
+      selectedPartId: S.selectedPartId,
+      hiddenParts: S.hiddenParts,
+      wireframe: S.wireframe,
+      xray: S.xray,
+      cutaway: S.cutaway,
+      explode: S.explode,
+      scaleRef: S.scaleRef,
+      collidingIds: (S.data.verification && S.data.verification.colliding_part_ids) || [],
+      pins: (S.data && S.data.pins) || [],
+      areaDrag: S.areaDrag,
+      moveGhost: S.moveGhost,
+    });
+  }
+
+  function pickPartAt(sx, sy) {
+    const hits = lastHitBoxes.filter(b => sx >= b.minSx && sx <= b.maxSx && sy >= b.minSy && sy <= b.maxSy);
+    if (!hits.length) return null;
+    hits.sort((a, b) => b.depth - a.depth);
+    return hits[0].part;
+  }
+
+  // ===================== 3D VIEWPORT INTERACTION & 6 TOOLS =====================
+  const canvas3d = $("canvas3d");
+  const sketchCanvas = $("sketchCanvas");
+  let dragState = null;
+
+  canvas3d.addEventListener("mousedown", (e) => {
+    const r = canvas3d.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (S.activeTool === "area") {
+      S.areaDrag = { x0: x, y0: y, x1: x, y1: y };
+      dragState = { mode: "area" };
+      return;
+    }
+    if (S.activeTool === "move" && S.selectedPartId) {
+      dragState = { mode: "move", startX: x, startY: y };
+      S.moveGhost = { x, y, dxMm: 0, dzMm: 0 };
+      draw3D();
+      return;
+    }
+    dragState = { mode: "orbit", startX: x, startY: y, moved: false, yaw0: S.cam.yaw, pitch0: S.cam.pitch };
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!dragState) return;
+    const r = canvas3d.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (dragState.mode === "orbit") {
+      const dx = x - dragState.startX, dy = y - dragState.startY;
+      if (Math.hypot(dx, dy) > 4) dragState.moved = true;
+      S.cam.yaw = dragState.yaw0 + dx * 0.01;
+      S.cam.pitch = Math.max(-1.45, Math.min(1.45, dragState.pitch0 + dy * 0.01));
+      draw3D();
+    } else if (dragState.mode === "area" && S.areaDrag) {
+      S.areaDrag.x1 = x; S.areaDrag.y1 = y;
+      draw3D();
+    } else if (dragState.mode === "move" && S.moveGhost) {
+      S.moveGhost.x = x; S.moveGhost.y = y;
+      S.moveGhost.dxMm = (x - dragState.startX) * 0.25;
+      S.moveGhost.dzMm = -(y - dragState.startY) * 0.25;
+      draw3D();
+    }
+  });
+
+  window.addEventListener("mouseup", async (e) => {
+    if (!dragState) return;
+    const ds = dragState;
+    dragState = null;
+    const r = canvas3d.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+
+    if (ds.mode === "area" && S.areaDrag) {
+      const a = S.areaDrag;
+      S.areaDrag = null;
+      draw3D();
+      if (Math.abs(a.x1 - a.x0) > 14 && Math.abs(a.y1 - a.y0) > 14) {
+        const note = prompt("Describe what to change inside this highlighted area:", "Add ventilation slots in this region");
+        if (note) {
+          await api("/api/pins", {
+            method: "POST",
+            body: JSON.stringify({
+              part_id: S.selectedPartId || "assembly",
+              note,
+              kind: "area",
+              camera_angle: { yaw: Number(S.cam.yaw.toFixed(2)), pitch: Number(S.cam.pitch.toFixed(2)) },
+              area_bounds_mm: [[Math.round(a.x0), Math.round(a.y0), 0], [Math.round(a.x1), Math.round(a.y1), 0]],
+            }),
+          });
+          showToast("Area highlight added as Chat chip");
+          await refreshState();
+        }
+      }
+      return;
+    }
+
+    if (ds.mode === "move" && S.moveGhost) {
+      const mg = S.moveGhost;
+      S.moveGhost = null;
+      draw3D();
+      const part = (S.data.assembly.parts || []).find(p => p.part_id === S.selectedPartId);
+      if (part && (Math.abs(mg.dxMm) > 1 || Math.abs(mg.dzMm) > 1)) {
+        const target = [
+          Number((part.center_mm[0] + mg.dxMm).toFixed(1)),
+          part.center_mm[1],
+          Number((part.center_mm[2] + mg.dzMm).toFixed(1)),
+        ];
+        await api("/api/pins", {
+          method: "POST",
+          body: JSON.stringify({
+            part_id: part.part_id,
+            note: `Move ${part.label} by ΔX=${mg.dxMm.toFixed(1)}mm, ΔZ=${mg.dzMm.toFixed(1)}mm`,
+            point_mm: part.center_mm,
+            move_target_mm: target,
+            kind: "move_ghost",
+          }),
+        });
+        showToast(`Move Ghost recorded for ${part.label}`);
+        await refreshState();
+      }
+      return;
+    }
+
+    if (ds.mode === "orbit" && !ds.moved) {
+      const hit = pickPartAt(x, y);
+      if (!hit) return;
+      if (S.activeTool === "select") {
+        S.selectedPartId = hit.part_id;
+        renderPartsList();
+        renderInspector();
+        draw3D();
+      } else if (S.activeTool === "pin") {
+        const note = prompt(`Pin note on "${hit.label}":`, "Adjust this feature");
+        if (note) {
+          await api("/api/pins", {
+            method: "POST",
+            body: JSON.stringify({
+              part_id: hit.part_id,
+              note,
+              point_mm: hit.center_mm,
+              semantic_tag: hit.semantic_tag,
+              source_file: hit.source_file,
+              kind: "pin",
+              camera_angle: { yaw: Number(S.cam.yaw.toFixed(2)), pitch: Number(S.cam.pitch.toFixed(2)) },
+            }),
+          });
+          showToast(`Pinned #${((S.data.pins || []).length + 1)} on ${hit.label}`);
+          await refreshState();
+        }
+      } else if (S.activeTool === "ruler") {
+        if (!S.rulerFirstPart) {
+          S.rulerFirstPart = hit;
+          $("rulerReadout").style.display = "block";
+          $("rulerReadout").textContent = `Ruler: selected "${hit.label}". Click a second part to measure.`;
+        } else {
+          const m = await api("/api/measure", {
+            method: "POST",
+            body: JSON.stringify({ part_a: S.rulerFirstPart.part_id, part_b: hit.part_id }),
+          });
+          $("rulerReadout").style.display = "block";
+          $("rulerReadout").innerHTML = m.colliding
+            ? `<strong style="color:var(--fail);">COLLISION!</strong> ${escapeHtml(S.rulerFirstPart.label)} ↔ ${escapeHtml(hit.label)} (overlap ${m.overlap_volume_mm3} mm³)`
+            : `<strong style="color:var(--ok);">Clearance: ${fmtLen(m.min_distance_mm)}</strong> (${escapeHtml(S.rulerFirstPart.label)} ↔ ${escapeHtml(hit.label)})`;
+          S.rulerFirstPart = null;
+        }
+      }
+    }
+  });
+
+  canvas3d.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    S.cam.zoom = Math.max(0.45, Math.min(2.6, S.cam.zoom * (e.deltaY > 0 ? 0.92 : 1.09)));
+    draw3D();
+  }, { passive: false });
+
+  // Freehand Pencil Layer
+  function resizeSketchCanvas() {
+    const r = canvas3d.getBoundingClientRect();
+    sketchCanvas.width = Math.max(100, Math.round(r.width));
+    sketchCanvas.height = Math.max(100, Math.round(r.height));
+  }
+  sketchCanvas.addEventListener("mousedown", (e) => {
+    if (S.activeTool !== "pencil") return;
+    const r = sketchCanvas.getBoundingClientRect();
+    S.drawingStroke = { color: $("pencilColor").value, pts: [[e.clientX - r.left, e.clientY - r.top]] };
+    S.sketchStrokes.push(S.drawingStroke);
+  });
+  sketchCanvas.addEventListener("mousemove", (e) => {
+    if (!S.drawingStroke) return;
+    const r = sketchCanvas.getBoundingClientRect();
+    S.drawingStroke.pts.push([e.clientX - r.left, e.clientY - r.top]);
+    redrawSketch();
+  });
+  window.addEventListener("mouseup", () => { S.drawingStroke = null; });
+
+  function redrawSketch() {
+    const ctx = sketchCanvas.getContext("2d");
+    ctx.clearRect(0, 0, sketchCanvas.width, sketchCanvas.height);
+    for (const st of S.sketchStrokes) {
+      if (st.pts.length < 2) continue;
+      ctx.beginPath();
+      ctx.strokeStyle = st.color;
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      ctx.moveTo(st.pts[0][0], st.pts[0][1]);
+      for (let i = 1; i < st.pts.length; i++) ctx.lineTo(st.pts[i][0], st.pts[i][1]);
+      ctx.stroke();
+    }
+  }
+
+  function setTool(tool) {
+    S.activeTool = tool;
+    document.querySelectorAll(".tool-btn").forEach(b => b.classList.toggle("active", b.getAttribute("data-tool") === tool));
+    const isPencil = tool === "pencil";
+    sketchCanvas.classList.toggle("drawing", isPencil);
+    $("pencilBar").classList.toggle("visible", isPencil);
+    if (isPencil) resizeSketchCanvas();
+    if (tool !== "ruler") { S.rulerFirstPart = null; $("rulerReadout").style.display = "none"; }
+    if (tool === "move" && !S.selectedPartId) showToast("Select a part first, then drag with Move Ghost.");
+  }
+
+  // ===================== CHAT, SNAPSHOTS, SETTINGS, GALLERY & COMPARE =====================
+  async function sendChatText(overrideText) {
+    const inp = $("chatInput");
+    const msg = (overrideText !== undefined ? overrideText : inp.value).trim();
+    if (!msg) return;
+    inp.value = "";
+    const openPins = (S.data && S.data.pins) || [];
+    const attachments = [
+      ...openPins.map(p => ({ pin_id: p.id, kind: p.kind, part_id: p.part_id, note: p.note })),
+      ...S.pendingChips,
+    ];
+    S.pendingChips = [];
+    try {
+      const res = await api("/api/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          message: msg,
+          provider: $("providerSelect").value,
+          effort: $("effortSelect").value,
+          attachments,
+        }),
+      });
+      S.data = res.state;
+      renderAll();
+    } catch (e) {
+      showToast("Chat error: " + e.message);
+    }
+  }
+
+  async function doRestoreSnapshot(snapId) {
+    try {
+      const res = await api(`/api/snapshots/${snapId}/restore`, { method: "POST" });
+      S.data = res.state;
+      showToast(`Restored snapshot ${snapId}`);
+      renderAll();
+    } catch (e) { showToast(e.message); }
+  }
+
+  async function openCompareModal(preselectId) {
+    const snaps = (S.data && S.data.snapshots) || [];
+    if (!snaps.length) { showToast("No snapshots saved yet — send a chat edit first."); return; }
+    const sel = $("compareSelect");
+    sel.innerHTML = "";
+    for (const s of snaps) {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = `${s.id} — ${s.label}`;
+      if (s.id === preselectId) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    $("compareModal").classList.add("open");
+    await loadCompareDiff(sel.value);
+  }
+
+  async function loadCompareDiff(snapId) {
+    try {
+      const diff = await api(`/api/snapshots/${snapId}/compare`);
+      S.compareSnapshotData = diff;
+      const left = diff.left || {};
+      const right = diff.right || {};
+      const delta = diff.delta || {};
+      $("compareLeftLabel").textContent = `${left.id || snapId}: ${left.label || ""}`;
+      const dMass = Number(delta.mass_g || 0);
+      $("compareDiffBox").innerHTML = `
+        <div class="row-between">
+          <strong>Mass Delta: ${dMass >= 0 ? "+" : ""}${dMass} g</strong>
+          <span class="muted">Checks: ${left.verification && left.verification.passed ? "PASS" : "FAIL"} → ${right.verification && right.verification.passed ? "PASS" : "FAIL"}</span>
+        </div>
+        <div class="muted" style="font-size:12px;">Size Δ: X ${delta.length_x_mm || 0} mm • Y ${delta.depth_y_mm || 0} mm • Z ${delta.height_z_mm || 0} mm</div>
+      `;
+      drawComparePair();
+    } catch (e) { showToast(e.message); }
+  }
+
+  function drawComparePair() {
+    if (!S.data || !S.data.assembly) return;
+    const snapAssembly = (S.compareSnapshotData && S.compareSnapshotData.left && S.compareSnapshotData.left.assembly) || S.data.assembly;
+    drawAssemblyOnCanvas($("compareCanvasLeft"), snapAssembly, S.compareCam, { compact: true });
+    drawAssemblyOnCanvas($("compareCanvasRight"), S.data.assembly, S.compareCam, { compact: true });
+  }
+
+  // Synced orbit on both Compare canvases
+  ["compareCanvasLeft", "compareCanvasRight"].forEach(cid => {
+    let dragging = null;
+    $(cid).addEventListener("mousedown", (e) => { dragging = { x: e.clientX, y: e.clientY, y0: S.compareCam.yaw, p0: S.compareCam.pitch }; });
+    window.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      S.compareCam.yaw = dragging.y0 + (e.clientX - dragging.x) * 0.01;
+      S.compareCam.pitch = Math.max(-1.4, Math.min(1.4, dragging.p0 + (e.clientY - dragging.y) * 0.01));
+      drawComparePair();
+    });
+    window.addEventListener("mouseup", () => { dragging = null; });
+  });
+
+  // Settings Modal Renderer (T3-Code-Style)
+  function renderSettingsBody() {
+    const body = $("settingsBody");
+    const tab = S.activeSettingsTab;
+    document.querySelectorAll("[data-settings-tab]").forEach(b => b.classList.toggle("active", b.getAttribute("data-settings-tab") === tab));
+
+    if (tab === "providers") {
+      const providers = (S.data && S.data.providers) || [];
+      body.innerHTML = `<p class="muted" style="margin-top:0;">Tvashter connects directly to your installed frontier AI CLIs — no local LLM downloads required.</p>` +
+        providers.map(p => `
+          <div class="info-card" style="margin-bottom:10px;">
+            <div class="row-between">
+              <strong>${escapeHtml(p.display_name || p.id)} <code>(${escapeHtml(p.binary)})</code></strong>
+              <span class="badge ${p.installed ? "ok" : "neutral"}">${p.installed ? "Installed" : "Not Installed"} • ${escapeHtml(p.auth_detail || "")}</span>
+            </div>
+            <div class="muted" style="font-size:11.5px;">Install: <code>${escapeHtml(p.install_hint || "")}</code> &nbsp;|&nbsp; Login: <code>${escapeHtml(p.login_command || "")}</code></div>
+            <div class="row" style="margin-top:4px;">
+              <input class="text-input" id="ov-${p.id}" placeholder="Optional custom binary path override..." value="${escapeHtml((p.override && p.override.binary_path) || "")}" />
+              <button class="mini-btn" data-save-ov="${p.id}">Save</button>
+            </div>
+          </div>
+        `).join("");
+      body.querySelectorAll("[data-save-ov]").forEach(btn => {
+        btn.onclick = async () => {
+          const pid = btn.getAttribute("data-save-ov");
+          const val = $(`ov-${pid}`).value.trim();
+          const res = await api(`/api/providers/${pid}/override`, { method: "POST", body: JSON.stringify({ binary_path: val }) });
+          S.data.providers = res.providers;
+          showToast(`Saved ${pid} binary setting`);
+          renderSettingsBody();
+        };
+      });
+    } else if (tab === "rules") {
+      const rules = (S.data && S.data.rules) || { global: [], project: [] };
+      body.innerHTML = `
+        <p class="muted" style="margin-top:0;">Plain-English engineering rules synced automatically into <code>CLAUDE.md</code>, <code>AGENTS.md</code>, and <code>GEMINI.md</code>.</p>
+        <div class="info-card" style="margin-bottom:12px;">
+          <strong>Global Rules (All Projects)</strong>
+          <textarea id="globalRulesText" class="text-input" rows="4" placeholder="One rule per line, e.g. Always use M3 brass heat-set inserts">${escapeHtml((rules.global || []).join("\n"))}</textarea>
+          <div><button class="mini-btn primary" id="saveGlobalRulesBtn">Save Global Rules</button></div>
+        </div>
+        <div class="info-card">
+          <strong>This Project Rules</strong>
+          <textarea id="projectRulesText" class="text-input" rows="4" placeholder="One rule per line, e.g. Keep wall thickness at least 2.4mm">${escapeHtml((rules.project || []).join("\n"))}</textarea>
+          <div><button class="mini-btn primary" id="saveProjectRulesBtn">Save Project Rules</button></div>
+        </div>
+      `;
+      $("saveGlobalRulesBtn").onclick = async () => {
+        const list = $("globalRulesText").value.split("\n").map(s => s.trim()).filter(Boolean);
+        S.data.rules = await api("/api/rules", { method: "POST", body: JSON.stringify({ scope: "global", rules: list }) });
+        showToast("Saved & synced Global Design Rules");
+      };
+      $("saveProjectRulesBtn").onclick = async () => {
+        const list = $("projectRulesText").value.split("\n").map(s => s.trim()).filter(Boolean);
+        S.data.rules = await api("/api/rules", { method: "POST", body: JSON.stringify({ scope: "project", rules: list }) });
+        showToast("Saved & synced Project Design Rules");
+      };
+    } else if (tab === "appearance") {
+      const ap = (S.data && S.data.appearance) || { theme: "obsidian_forge", chat_side: "left", units_display: "mm" };
+      const curUnit = ap.units_display || ap.units || "mm";
+      body.innerHTML = `
+        <div class="card-grid">
+          <div class="info-card">
+            <strong>Studio Theme</strong>
+            <div class="row" style="margin-top:6px;">
+              <button class="pill ${ap.theme === "obsidian_forge" ? "active" : ""}" data-set-theme="obsidian_forge">Obsidian Forge</button>
+              <button class="pill ${ap.theme === "neutral_matte" ? "active" : ""}" data-set-theme="neutral_matte">Neutral Matte</button>
+            </div>
+          </div>
+          <div class="info-card">
+            <strong>Chat Panel Position</strong>
+            <div class="row" style="margin-top:6px;">
+              <button class="pill ${ap.chat_side === "left" ? "active" : ""}" data-set-side="left">Left Side</button>
+              <button class="pill ${ap.chat_side === "right" ? "active" : ""}" data-set-side="right">Right Side</button>
+            </div>
+          </div>
+          <div class="info-card">
+            <strong>Display Units (Metric mm Internally)</strong>
+            <div class="row" style="margin-top:6px;">
+              <button class="pill ${curUnit === "mm" ? "active" : ""}" data-set-units="mm">Millimeters (mm)</button>
+              <button class="pill ${curUnit === "in" ? "active" : ""}" data-set-units="in">Inches (in)</button>
+            </div>
+          </div>
+        </div>
+      `;
+      body.querySelectorAll("[data-set-theme]").forEach(b => b.onclick = async () => {
+        S.data.appearance = await api("/api/appearance", { method: "POST", body: JSON.stringify({ theme: b.getAttribute("data-set-theme") }) });
+        renderAll(); renderSettingsBody();
+      });
+      body.querySelectorAll("[data-set-side]").forEach(b => b.onclick = async () => {
+        S.data.appearance = await api("/api/appearance", { method: "POST", body: JSON.stringify({ chat_side: b.getAttribute("data-set-side") }) });
+        renderAll(); renderSettingsBody();
+      });
+      body.querySelectorAll("[data-set-units]").forEach(b => b.onclick = async () => {
+        S.data.appearance = await api("/api/appearance", { method: "POST", body: JSON.stringify({ units: b.getAttribute("data-set-units") }) });
+        renderAll(); renderSettingsBody();
+      });
+    } else {
+      const cfgs = (S.data && S.data.agent_configs) || {};
+      body.innerHTML = `
+        <div class="info-card" style="margin-bottom:12px;">
+          <strong>Local Studio Engine &amp; Agent Configs</strong>
+          <div class="muted">Project Root: <code>${escapeHtml(S.data.project_root || "")}</code></div>
+          <div class="muted" style="font-size:12px;">Streamable HTTP MCP Endpoint: <code>${escapeHtml(location.origin)}/mcp</code></div>
+          <div class="row" style="margin-top:6px;">
+            <span class="badge ${cfgs.claude ? "ok" : "neutral"}">CLAUDE.md + .mcp.json</span>
+            <span class="badge ${cfgs.codex ? "ok" : "neutral"}">AGENTS.md + .codex</span>
+            <span class="badge ${cfgs.antigravity ? "ok" : "neutral"}">GEMINI.md + .agents</span>
+          </div>
+          <div style="margin-top:8px;"><button class="mini-btn" id="syncAgentsBtn">Re-Sync All 3 CLI Configs</button></div>
+        </div>
+        <div class="info-card">
+          <strong>AI Organization Scoped API Tokens</strong>
+          <div class="row" style="margin-top:6px;">
+            <input class="text-input" id="newTokName" placeholder="Agent label (e.g. Supply Chain Agent)" />
+            <select class="compact-select" id="newTokScope">
+              <option value="read_only">Read-Only</option>
+              <option value="builder">Builder</option>
+              <option value="admin">Admin</option>
+            </select>
+            <button class="mini-btn primary" id="createTokBtn">Create Token</button>
+          </div>
+          <div id="newTokReveal" class="muted" style="font-size:11.5px; margin-top:4px;"></div>
+          <div id="orgTokensList" style="margin-top:8px; display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+      `;
+      $("syncAgentsBtn").onclick = async () => {
+        await api("/api/sync-agents", { method: "POST" });
+        showToast("Re-synced Claude, Codex & Antigravity workspace configs");
+        await refreshState();
+        renderSettingsBody();
+      };
+      const refreshTokens = async () => {
+        const res = await api("/api/org/tokens");
+        const box = $("orgTokensList");
+        box.innerHTML = (res.tokens || []).map(t => `
+          <div class="row-between" style="padding:6px 8px; background:var(--bg-elev); border-radius:8px;">
+            <span><strong>${escapeHtml(t.name)}</strong> <span class="badge neutral">${escapeHtml(t.scope)}</span> <code>${escapeHtml(t.prefix)}</code></span>
+            ${t.revoked ? `<span class="badge fail">Revoked</span>` : `<button class="mini-btn" data-revoke-tok="${t.id}">Revoke</button>`}
+          </div>
+        `).join("") || `<span class="muted">No Org API tokens issued yet.</span>`;
+        box.querySelectorAll("[data-revoke-tok]").forEach(b => {
+          b.onclick = async () => {
+            await api(`/api/org/tokens/${b.getAttribute("data-revoke-tok")}/revoke`, { method: "POST" });
+            showToast("Token revoked");
+            refreshTokens();
+          };
+        });
+      };
+      $("createTokBtn").onclick = async () => {
+        const name = $("newTokName").value.trim() || "Org Agent";
+        const scope = $("newTokScope").value;
+        const created = await api("/api/org/tokens/create", { method: "POST", body: JSON.stringify({ name, scope }) });
+        $("newTokReveal").innerHTML = `Copy once: <code>${escapeHtml(created.token)}</code>`;
+        $("newTokName").value = "";
+        refreshTokens();
+      };
+      refreshTokens();
+    }
+  }
+
+  function openGallery() {
+    const grid = $("galleryGrid");
+    grid.innerHTML = "";
+    const projects = (S.data && S.data.projects) || [];
+    for (const p of projects) {
+      const pPath = p.root || p.path;
+      const card = document.createElement("div");
+      card.className = "gallery-card";
+      card.innerHTML = `
+        <div class="gallery-thumb">${escapeHtml(p.template || "3D Studio")}</div>
+        <div class="gallery-meta">
+          <strong>${escapeHtml(p.name)}</strong>
+          <span class="muted" style="font-size:11px;">${escapeHtml(pPath)}</span>
+        </div>
+      `;
+      card.onclick = async () => {
+        S.data = await api("/api/projects/select", { method: "POST", body: JSON.stringify({ path: pPath }) });
+        $("galleryModal").classList.remove("open");
+        renderAll();
+      };
+      grid.appendChild(card);
+    }
+    $("galleryModal").classList.add("open");
+  }
+
+  async function createEmptyProjectPrompt() {
+    const name = prompt("New physical product name (starts with a clean empty workspace):", "My Smart Device");
+    if (!name || !name.trim()) return;
+    S.selectedPartId = null;
+    S.data = await api("/api/projects/create", {
+      method: "POST",
+      body: JSON.stringify({ name: name.trim(), empty_workspace: true }),
+    });
+    $("galleryModal").classList.remove("open");
+    showToast(`Created clean empty project "${name.trim()}"`);
+    renderAll();
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  // ===================== EVENT WIRING =====================
+  $("toggleRailBtn").onclick = () => { $("projectsRail").classList.toggle("collapsed"); setTimeout(draw3D, 180); };
+  $("openGalleryBtn").onclick = openGallery;
+  $("newProjectBtn").onclick = createEmptyProjectPrompt;
+  $("galleryNewBtn").onclick = createEmptyProjectPrompt;
+  $("openSettingsBtn").onclick = () => { $("settingsModal").classList.add("open"); renderSettingsBody(); };
+  $("openCompareBtn").onclick = () => openCompareModal();
+  $("compareSelect").onchange = (e) => loadCompareDiff(e.target.value);
+  $("compareRestoreBtn").onclick = () => { $("compareModal").classList.remove("open"); doRestoreSnapshot($("compareSelect").value); };
+
+  document.querySelectorAll("[data-close-modal]").forEach(b => {
+    b.onclick = () => $(b.getAttribute("data-close-modal")).classList.remove("open");
+  });
+  document.querySelectorAll("[data-settings-tab]").forEach(b => {
+    b.onclick = () => { S.activeSettingsTab = b.getAttribute("data-settings-tab"); renderSettingsBody(); };
+  });
+  document.querySelectorAll("[data-tab]").forEach(b => {
+    b.onclick = () => {
+      const tab = b.getAttribute("data-tab");
+      S.activeTab = tab;
+      document.querySelectorAll("[data-tab]").forEach(x => x.classList.toggle("active", x === b));
+      document.querySelectorAll(".stage-tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + tab));
+      if (tab === "3d") draw3D();
+    };
+  });
+  document.querySelectorAll("[data-tool]").forEach(b => {
+    b.onclick = () => setTool(b.getAttribute("data-tool"));
+  });
+  document.querySelectorAll("[data-starter]").forEach(b => {
+    b.onclick = () => sendChatText(b.getAttribute("data-starter"));
+  });
+  document.querySelectorAll(".viewcube [data-view]").forEach(b => {
+    b.onclick = () => {
+      const v = b.getAttribute("data-view");
+      const presets = {
+        iso: [0.68, 0.52], top: [0.0, 1.42], front: [0.0, 0.05],
+        back: [Math.PI, 0.05], left: [-Math.PI / 2, 0.05], right: [Math.PI / 2, 0.05],
+      };
+      const [yaw, pitch] = presets[v] || presets.iso;
+      S.cam.yaw = yaw; S.cam.pitch = pitch;
+      draw3D();
+    };
+  });
+
+  $("togglePartsBtn").onclick = () => {
+    const d = $("partsDrawer");
+    d.style.display = d.style.display === "none" ? "flex" : "none";
+  };
+  $("wireframeBtn").onclick = () => { S.wireframe = !S.wireframe; $("wireframeBtn").classList.toggle("primary", S.wireframe); draw3D(); };
+  $("xrayBtn").onclick = () => { S.xray = !S.xray; $("xrayBtn").classList.toggle("primary", S.xray); draw3D(); };
+  $("scaleRefSelect").onchange = (e) => { S.scaleRef = e.target.value; draw3D(); };
+  $("cutawaySlider").oninput = (e) => { S.cutaway = Number(e.target.value); $("cutawayVal").textContent = S.cutaway + "%"; draw3D(); };
+  $("explodeSlider").oninput = (e) => { S.explode = Number(e.target.value); $("explodeVal").textContent = S.explode + "%"; draw3D(); };
+  $("closeInspectorBtn").onclick = () => { S.selectedPartId = null; renderPartsList(); renderInspector(); draw3D(); };
+
+  $("pencilClearBtn").onclick = () => { S.sketchStrokes = []; redrawSketch(); };
+  $("pencilDoneBtn").onclick = () => setTool("select");
+  $("pencilAttachBtn").onclick = async () => {
+    // Composite 3D canvas + sketch strokes into a single PNG for AI agent vision
+    const out = document.createElement("canvas");
+    out.width = sketchCanvas.width; out.height = sketchCanvas.height;
+    const octx = out.getContext("2d");
+    octx.drawImage(canvas3d, 0, 0, out.width, out.height);
+    octx.drawImage(sketchCanvas, 0, 0);
+    const dataUrl = out.toDataURL("image/png");
+    const note = prompt("Label for this freehand sketch:", "Sketch guidance overlay") || "Freehand 3D sketch";
+    await api("/api/pins/sketch", {
+      method: "POST",
+      body: JSON.stringify({
+        part_id: S.selectedPartId || "assembly",
+        note,
+        kind: "sketch",
+        camera_angle: { yaw: Number(S.cam.yaw.toFixed(2)), pitch: Number(S.cam.pitch.toFixed(2)) },
+        sketch_data_url: dataUrl,
+      }),
+    });
+    S.sketchStrokes = [];
+    redrawSketch();
+    setTool("select");
+    showToast("Sketch saved & attached to Chat!");
+    await refreshState();
+  };
+
+  $("swapSideBtn").onclick = async () => {
+    const nextSide = (S.data && S.data.appearance && S.data.appearance.chat_side === "right") ? "left" : "right";
+    S.data.appearance = await api("/api/appearance", { method: "POST", body: JSON.stringify({ chat_side: nextSide }) });
+    applyAppearance(S.data.appearance);
+    setTimeout(draw3D, 80);
+  };
+
+  $("secondOpinionBtn").onclick = async () => {
+    const author = $("providerSelect").value;
+    const reviewer = author === "claude" ? "codex" : "claude";
+    try {
+      await api("/api/audit", { method: "POST", body: JSON.stringify({ reviewer_provider: reviewer, author_provider: author }) });
+      showToast(`Second Opinion audit completed by ${reviewer.toUpperCase()}`);
+      await refreshState();
+    } catch (e) { showToast(e.message); }
+  };
+
+  $("recheckBtn").onclick = async () => {
+    S.data = await api("/api/build", { method: "POST" });
+    showToast("Rebuilt & verified Hardware CI");
+    renderAll();
+  };
+
+  $("sendChatBtn").onclick = () => sendChatText();
+  $("chatInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChatText(); }
+  });
+
+  // Push-to-Talk Voice Mic
+  $("voiceBtn").onclick = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { showToast("Browser Speech Recognition unavailable here — type directly in Chat."); return; }
+    const rec = new SR();
+    rec.lang = "en-US";
+    rec.onresult = (ev) => {
+      const transcript = ev.results[0][0].transcript;
+      $("chatInput").value = ($("chatInput").value ? $("chatInput").value + " " : "") + transcript;
+    };
+    rec.onerror = () => showToast("Voice capture cancelled.");
+    rec.start();
+    showToast("Listening...");
+  };
+
+  // Drag & Drop + File Import
+  async function uploadFile(file) {
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const res = await api("/api/import", { method: "POST", body: fd });
+      S.pendingChips.push({ kind: "file", label: `📎 ${res.filename}`, path: res.path });
+      renderGuidanceChips();
+      showToast(`Imported ${res.filename} (${res.bytes} bytes)`);
+    } catch (e) { showToast("Import failed: " + e.message); }
+  }
+  $("uploadBtn").onclick = () => $("fileImportInput").click();
+  $("fileImportInput").onchange = (e) => { if (e.target.files[0]) uploadFile(e.target.files[0]); };
+  const dropZone = $("composerDropZone");
+  dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("drag-over"); });
+  dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-over"));
+  dropZone.addEventListener("drop", (e) => {
+    e.preventDefault(); dropZone.classList.remove("drag-over");
+    if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]);
+  });
+
+  // Live WebSocket events
+  function connectWS() {
+    try {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${location.host}/ws/events`);
+      S.ws = ws;
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type && msg.type !== "connected" && msg.type !== "pong") {
+            refreshState().catch(() => {});
+          }
+        } catch (_) {}
+      };
+      ws.onclose = () => setTimeout(connectWS, 3000);
+    } catch (_) {}
+  }
+
+  window.addEventListener("resize", () => { draw3D(); if (S.activeTool === "pencil") resizeSketchCanvas(); });
+  refreshState().then(connectWS).catch((e) => showToast("Failed to load studio: " + e.message));
+})();
+</script>
 </body>
 </html>

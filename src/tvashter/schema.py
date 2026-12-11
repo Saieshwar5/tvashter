@@ -28,6 +28,13 @@ class Box3D:
     mass_override_g: float | None = None
     cutaway_lift: bool = False
     locked_by_human: bool = False
+    material_name: str = ""
+    shape: str = "box"  # "box" | "rounded_box" | "cylinder" | "tube" | "cone" | "imported_mesh"
+    fillet_mm: float = 0.0
+    wall_mm: float = 0.0
+    top_radius_ratio: float = 1.0
+    emboss_text: str = ""
+    mesh_triangles: list[list[list[float]]] | None = None
 
     @property
     def bounds(self) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
@@ -40,8 +47,25 @@ class Box3D:
 
     @property
     def volume_mm3(self) -> float:
-        sx, sy, sz = self.size
-        return max(0.0, sx) * max(0.0, sy) * max(0.0, sz)
+        import math
+
+        sx, sy, sz = max(0.0, self.size[0]), max(0.0, self.size[1]), max(0.0, self.size[2])
+        if self.shape == "cylinder":
+            rx, ry = sx / 2.0, sy / 2.0
+            return math.pi * rx * ry * sz
+        if self.shape == "tube":
+            r_out = min(sx, sy) / 2.0
+            r_in = max(0.0, r_out - max(self.wall_mm, 0.5))
+            return math.pi * (r_out * r_out - r_in * r_in) * sz
+        if self.shape == "cone":
+            r1 = min(sx, sy) / 2.0
+            r2 = max(0.0, r1 * self.top_radius_ratio)
+            return (math.pi * sz / 3.0) * (r1 * r1 + r1 * r2 + r2 * r2)
+        if self.shape == "rounded_box" and self.fillet_mm > 0.0:
+            r = min(self.fillet_mm, sx / 2.0, sy / 2.0)
+            corner_cut = (4.0 - math.pi) * r * r
+            return max(0.0, (sx * sy - corner_cut) * sz)
+        return sx * sy * sz
 
     @property
     def mass_g(self) -> float:
@@ -58,6 +82,11 @@ class Box3D:
             "category": self.category,
             "source_file": self.source_file,
             "semantic_tag": self.semantic_tag,
+            "shape": self.shape,
+            "fillet_mm": round(self.fillet_mm, 3),
+            "wall_mm": round(self.wall_mm, 3),
+            "top_radius_ratio": round(self.top_radius_ratio, 3),
+            "emboss_text": self.emboss_text,
             "center_mm": [round(v, 3) for v in self.center],
             "size_mm": [round(v, 3) for v in self.size],
             "bounds_min_mm": [round(v, 3) for v in bmin],
@@ -65,6 +94,7 @@ class Box3D:
             "volume_mm3": round(self.volume_mm3, 2),
             "mass_g": self.mass_g,
             "color_hex": self.color_hex,
+            "material_name": self.material_name,
             "cutaway_lift": self.cutaway_lift,
             "locked_by_human": self.locked_by_human,
             "faces": [
@@ -161,7 +191,7 @@ class VerificationReport:
 
 @dataclass
 class SpatialPin:
-    """Human review comment anchored to a specific 3D part and point."""
+    """Human review guidance anchored to a 3D part, sketch, area, or ghost move."""
 
     id: str
     part_id: str
@@ -172,6 +202,12 @@ class SpatialPin:
     status: str = "open"  # "open" | "resolved"
     created_at: str = ""
     resolved_note: str = ""
+    kind: str = "pin"  # "pin" | "sketch" | "area" | "move_ghost"
+    badge_number: int = 1
+    camera_angle: dict[str, Any] = field(default_factory=dict)
+    sketch_image: str = ""
+    area_bounds_mm: list[list[float]] | None = None
+    move_target_mm: list[float] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

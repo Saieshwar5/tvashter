@@ -1,95 +1,55 @@
-# Tvashter
+# Tvashter — AI-First Physical Product Engineering Studio (v1.0)
 
-> **Where humans and AI agents shape real-world physical products together — locally on Linux.**
+**Tvashter** (*named after the Vedic celestial smith & master engineer*) is a **local-first Linux studio & autonomous hardware engineering engine** where humans and frontier AI CLI agents — **Claude Code CLI (`claude`)**, **OpenAI Codex CLI (`codex`)**, and **Antigravity CLI (`agy`)** — collaborate to design, verify, simulate, and manufacture physical products.
 
-Named after **Tvashtar**, the ancient Vedic divine craftsman and shaper of physical forms, **Tvashter** is a local-first Linux product design & engineering studio built to work seamlessly with your favorite AI CLI agents:
-
-- **Claude Code CLI (`claude`)**
-- **OpenAI Codex CLI (`codex`)**
-- **Antigravity CLI (`agy`)**
-
-No heavy local LLM GPUs required: your Linux laptop runs the fast, deterministic physical engineering workshop (parametric 3D builds, collision & clearance checks, multi-angle photo rendering, STL/GLB export, and the visual 3D studio), while `claude`, `codex`, and `agy` plug in as frontier-grade engineering teammates through one shared **MCP (Model Context Protocol)** tool bridge.
+- **No local LLM downloads required.** Connects directly to your installed frontier CLIs with a T3-Code-style Provider Control Plane.
+- **Engine-First Architecture.** Use the clean 3-panel Studio UI interactively, or connect an external AI Organization Control System over authenticated **Streamable HTTP MCP (`/mcp`)** with scoped tokens (`Read-Only`, `Builder`, `Admin`) and composable hardware dossier delivery.
+- **Universal 5-Domain Core.** Ships with zero-collision parametric templates & verified parts across **Smart IoT / Electronics**, **Consumer Industrial Design**, **3D-Printed Mechanical / Drones**, **Robotics & Moving Machines**, and **Precision CNC Metal**.
 
 ---
 
-## Why Tvashter?
+## Key Capabilities
 
-Normal AI chat fails at physical products because AI is sculpting blindfolded. Tvashter closes the loop:
-
-1. **Product-as-Code + Hands-On Controls:** Every product is a clean Git repository (`specs/params.yaml`, `specs/requirements.yaml`, `specs/interfaces.yaml`, `mech/`, `tests/`). Drag sliders or drop 3D pins in the visual Studio UI, or let an agent edit the exact same files.
-2. **Eyes for Your Agents:** Every build renders crisp multi-angle and cutaway PNG previews (`iso.png`, `front.png`, `top.png`, `cutaway.png`) so vision-capable CLIs literally *see* what they built.
-3. **Deterministic Hardware CI:** Real millimeter math checks part collisions, inner clearances, wall thickness, envelope size, mass budget, and USB-C port alignment before you ever touch a 3D printer.
-4. **Human Lock Guardrails:** Lock any dimension (`locked_by_human: true`) in the UI or YAML so AI agents optimize internals without ruining the outer shape you chose.
-5. **One Unified MCP Bridge:** `tvashter sync-agents` wires `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.mcp.json`, `.codex/config.toml`, `.agents/mcp_config.json`, and domain `SKILL.md` playbooks automatically.
-
----
-
-## Quickstart (Linux)
-
-```bash
-# 1. Install in editable mode
-pip install -e .
-
-# 2. Scaffold a new physical product workspace
-tvashter init ./my-smart-monitor --name "Smart Air Monitor"
-cd ./my-smart-monitor
-
-# 3. Build 3D assembly (.glb + .stl + semantic metadata), render agent preview PNGs, and run Hardware CI
-tvashter build
-tvashter render
-tvashter verify
-
-# 4. Launch the interactive local 3D Studio Workbench
-tvashter dev --port 7421
-```
-
-Now launch **any** of your AI CLIs inside `./my-smart-monitor`:
-
-```bash
-claude    # reads CLAUDE.md + .mcp.json + .claude/skills/
-codex     # reads AGENTS.md + .codex/config.toml + .codex/skills/
-agy       # reads AGENTS.md + .agents/mcp_config.json + .agents/skills/
-```
-
-All three agents immediately have access to the exact same `tvashter_*` MCP tools:
-- `tvashter_status` — inspect project state, parameters, latest checks, and open 3D pins
-- `tvashter_build` — rebuild 3D `.glb`, `.stl`, and `assembly.meta.json`
-- `tvashter_verify` — run deterministic physical checks (collisions, clearance, wall strength, mass, envelope, port alignment)
-- `tvashter_render` — render `iso`, `front`, `top`, and `cutaway` PNG previews
-- `tvashter_measure` — measure exact millimeter gap or overlap volume between any two parts
-- `tvashter_get_pins` / `tvashter_resolve_pin` — read and resolve 3D spatial comments dropped by humans
-- `tvashter_update_params` — update unlocked parameters (automatically blocks edits to human-locked dimensions!)
-
----
-
-## CLI Commands
-
-| Command | What It Does |
+| Layer | What Tvashter Does |
 |---|---|
-| `tvashter init <dir>` | Creates a new product workspace + syncs Claude, Codex & Antigravity configs |
-| `tvashter build` | Compiles parametric assembly to `.glb`, `.stl`, and `assembly.meta.json` |
-| `tvashter verify` | Runs deterministic Hardware CI checks (exits non-zero on failure) |
-| `tvashter render` | Renders 4-angle + cutaway PNG previews into `.tvashter/renders/` |
-| `tvashter measure <a_id> <b_id>` | Measures exact clearance or collision overlap between two parts |
-| `tvashter pin add|list|resolve` | Creates and manages spatial 3D review pins |
-| `tvashter variant create|list|remove` | Creates isolated Git worktrees for parallel multi-agent exploration |
-| `tvashter sync-agents` | Re-syncs configs, MCP server paths, and skills for `claude`, `codex`, and `agy` |
-| `tvashter mcp` | Runs the unified JSON-RPC 2.0 stdio MCP server |
-| `tvashter dev` | Starts the local Studio Workbench server & interactive 3D web UI |
+| **3-Panel Studio UI** | Clean collapsible **Projects** rail + **1 Continuous Chat** (swappable Left/Right) + **Live 3D Workspace** (starts empty on `+ New Project`). **Obsidian Forge** & **Neutral Matte Studio** themes, metric (`mm`) + optional inch (`in`) toggle, 3D ViewCube, numbered grid, 1-click Scale Ref (`Hand`/`Phone`/`Mug`/`Person`), Side-by-Side Synced 3D Compare & 1-click Version Restore. |
+| **6 Human Visual Guidance Tools** | **Smart Select**, **Freehand Pencil Overlay** (composite PNG vision), **Numbered Multi-Angle Pins**, **Area Highlighter**, **Move Ghost**, and **Ruler / Measure** — batched cleanly into Chat chips. |
+| **Provider Control Plane** | Unified setup & live detection for `claude`, `codex`, `agy` + `[Fast \| Balanced \| Deep]` effort tiers, automatic Handoff Briefs, Global + Project **My Design Rules** synced to `CLAUDE.md`/`AGENTS.md`/`GEMINI.md`, and cross-agent **Second Opinion** audits. |
+| **CAD, Importers, Parts & DFM** | Smooth triangulation for rounded boxes, cylinders, hollow tubes, cones; valid **ISO 10303-21 AP214 `.STEP`**, `.STL`, `.GLB` export; ASCII/Binary `.STL`, `.OBJ`, `.STEP` external importers; **28-Part Verified Hardware Library**; Manufacturing & Slicer DFM (`DEFAULT_FDM`, `JLCPCB_SLA`, `JLCPCB_MJF`, `PCBWAY_FDM`, `XOMETRY_CNC_3AXIS`). |
+| **ECAD, Datasheets & Firmware** | Plain-English Block Diagrams (**Fast Prototype** + **Custom PCB** modes), synchronized **KiCad 8/9** `.kicad_sch` / `.kicad_pcb`, **JLCPCB/PCBWay Factory Pack** (`bom_jlcpcb.csv`, `cpl_jlcpcb.csv`, Gerbers), deterministic ERC/DRC catching 5V→3.3V & USB-C 5.1kΩ CC faults, **SQLite FTS5** datasheet search, battery runtime calculator, and synced `pin_map.h` firmware. |
+| **Physics Simulation & Costed BOM** | Clamped-plate **Structural FEA + Blue-to-Red Stress Heatmap PNG**, **Thermal Enclosure Resistance Network + Thermal Heatmap PNG**, **3D Center-of-Mass / Tipping Stability & Swept Kinematics**, **Blender 4.x Studio Script + 1280×720 Hero Render**, **Qty 1 / 10 / 100 / 1000 Costed BOM + InvenTree JSON**, and digital caliper workshop calibration. |
+| **AI Organization Service (`/mcp`)** | Authenticated **Streamable HTTP MCP (`/mcp`)** with SHA-256 hashed scoped tokens (`read_only`, `builder`, `admin`), immutable audit log, SQLite **3-Mode Autonomy Gate Engine** (`co_pilot`, `milestone_gates`, `full_auto` with 3-retry cap), and **Composable Delivery Manifest API** (`tvashter_deliver`). |
 
 ---
 
-## Documentation
-
-- [Architecture Plan](docs/ARCHITECTURE.md)
-- [v0.1 Implementation Blueprint & Roadmap](docs/ROADMAP.md)
-
-## Running Tests
+## Quick Start (Arch Linux / Ubuntu / Fedora)
 
 ```bash
-pytest
+# 1. Check installed frontier CLIs & Linux engineering tools
+PYTHONPATH=src python3 -m tvashter doctor
+
+# 2. Initialize a new workspace (smart-enclosure | desk-lamp | mini-drone-frame | robot-arm-link | cnc-bracket | --empty)
+PYTHONPATH=src python3 -m tvashter init ./my-product --name "Air Monitor Pro"
+
+# 3. Build CAD (GLB, STL, STEP), run Hardware CI & Physics Simulations, and generate Multi-Tier BOM
+PYTHONPATH=src python3 -m tvashter build --root ./my-product
+PYTHONPATH=src python3 -m tvashter verify --root ./my-product
+PYTHONPATH=src python3 -m tvashter simulate --root ./my-product
+PYTHONPATH=src python3 -m tvashter bom --root ./my-product
+
+# 4. Launch the Local 3-Panel Studio & Streamable HTTP MCP Daemon
+PYTHONPATH=src python3 -m tvashter dev --root ./my-product --port 7421
+
+# 5. Run the Full 3-Product, 4-Agent AI Organization Simulation
+PYTHONPATH=src python3 scripts/simulate_org_pipeline.py
 ```
 
-## License
+## Containers & Native Desktop
+- **Rootless Container Sandbox:** `containers/Dockerfile.worker` + `containers/compose.yaml` (Podman / Docker).
+- **Native Linux Desktop Shell:** `desktop/` (Tauri v2 wrapper targeting Arch/Linux AppImage & `.deb`).
 
-Apache-2.0 — see [LICENSE](LICENSE).
+## Architecture & Master Docs
+- [`docs/PRODUCT_VISION.md`](docs/PRODUCT_VISION.md)
+- [`docs/UX_SPEC.md`](docs/UX_SPEC.md)
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- [`docs/ROADMAP.md`](docs/ROADMAP.md)

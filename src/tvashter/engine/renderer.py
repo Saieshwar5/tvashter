@@ -71,6 +71,14 @@ def _render_single_view(
     for gy in range(0, h, 36):
         draw.line([(0, gy), (w, gy)], fill=(30, 41, 59, 140), width=1)
 
+    if not assembly.parts:
+        draw.rectangle([(12, 12), (w - 12, 52)], fill=(15, 23, 42, 220), outline=(51, 65, 85, 255))
+        draw.text((24, 24), f"TVASHTER | {assembly.project_name} | Empty Studio Workspace", fill=(241, 245, 249, 255))
+        draw.text((w * 0.28, h * 0.48), "Describe your product in Chat to start building.", fill=(148, 163, 184, 255))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        img.save(out_path, format="PNG")
+        return out_path
+
     lx, ly, lz = assembly.outer_envelope_mm
     max_dim = max(lx, ly, lz, 40.0)
     scale = min(w, h) / (max_dim * 1.9)

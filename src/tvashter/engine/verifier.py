@@ -73,6 +73,22 @@ def _should_skip_collision_pair(pa: Box3D, pb: Box3D) -> bool:
 
 def verify_assembly(assembly: Assembly, project_root: Path) -> VerificationReport:
     """Run all deterministic Hardware CI checks against specs/requirements.yaml."""
+    if not assembly.parts:
+        return VerificationReport(
+            passed=True,
+            checks=[
+                CheckResult(
+                    name="workspace_ready",
+                    status="PASS",
+                    summary="Empty workspace ready — describe your product in Chat to generate your first 3D build.",
+                    details={"empty": True},
+                )
+            ],
+            colliding_part_ids=[],
+            estimated_print_minutes=0,
+            total_mass_g=0.0,
+        )
+
     reqs = load_yaml_file(project_root / "specs" / "requirements.yaml").get("requirements", {})
     checks: list[CheckResult] = []
     colliding_ids: set[str] = set()

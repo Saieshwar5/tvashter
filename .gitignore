@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Tvashter local build & render caches
+.tvashter/build/
+.tvashter/renders/
+.tvashter/worktrees/
+*.glb
+*.stl
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

@@ -1281,6 +1281,32 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             raise HTTPException(status_code=404, detail=f"Part {part_id!r} not found")
         return {"part_id": part_id, "shape": part.shape, **inspect_mesh_watertight(part)}
 
+    # ---------------- v1.8 Pin-Level ECAD Spatial DRC, Impedance & KiCad Round-Trip ----------------
+    @app.get("/api/ecad/drc")
+    def api_ecad_drc() -> dict[str, Any]:
+        from .ecad import autoroute_project_pcb
+
+        routed = autoroute_project_pcb(_root())
+        return {"drc_passed": routed["drc_passed"], "spatial_drc": routed["spatial_drc"], "diff_pair_spec": routed["diff_pair_spec"], "pad_count": routed["pad_count"]}
+
+    @app.get("/api/ecad/impedance")
+    def api_ecad_impedance(target_diff_ohm: float = 90.0, dielectric_h_mm: float = 0.20, spacing_mm: float = 0.15, er: float = 4.4) -> dict[str, Any]:
+        from .ecad import solve_diff_pair_geometry
+
+        return solve_diff_pair_geometry(target_diff_ohm=target_diff_ohm, dielectric_h_mm=dielectric_h_mm, spacing_mm=spacing_mm, er=er)
+
+    @app.post("/api/ecad/roundtrip")
+    def api_ecad_roundtrip() -> dict[str, Any]:
+        from .ecad import sync_from_kicad_pcb
+
+        try:
+            res = sync_from_kicad_pcb(_root())
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        snap = _full_snapshot(do_render=True)
+        hub.notify("ecad_roundtrip_synced", {"moved": len(res["moved_components"]), "board_changed": res["board_size_changed"]})
+        return {"sync": res, "state": snap}
+
     from .org import mount_http_mcp
 
     mount_http_mcp(

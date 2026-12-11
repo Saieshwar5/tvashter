@@ -151,65 +151,141 @@ def verify_electronics(project_root: Path) -> dict[str, Any]:
     }
 
 
-def _generate_kicad_sch(project_name: str, ecad: dict[str, Any]) -> str:
-    """Emit a valid KiCad 8 S-expression schematic (``.kicad_sch``)."""
-    blocks = ecad.get("blocks", [])
+def _generate_kicad_sch(project_name: str, ecad: dict[str, Any], pcb_lx: float = 44.0, pcb_ly: float = 38.0) -> str:
+    """Emit a KiCad 7/8/9 standards-compliant S-expression schematic (``.kicad_sch``) with real pins & wires."""
+    from .footprints import compile_pin_level_netlist
+
+    compiled = compile_pin_level_netlist(ecad, pcb_lx, pcb_ly)
+    components = compiled["components"]
+
+    # Build lib_symbols definitions with actual electrical pins so KiCad & kicad-cli parse cleanly
+    lib_sym_lines: list[str] = ["  (lib_symbols"]
+    seen_libs: set[str] = set()
+    for comp in components:
+        lib_id = f"Tvashter:{comp['id']}"
+        if lib_id in seen_libs:
+            continue
+        seen_libs.add(lib_id)
+        pins = comp["pads"]
+        half_h = max(3.81, (len(pins) * 2.54) / 2.0 + 1.27)
+        lib_sym_lines.extend(
+            [
+                f'    (symbol "{lib_id}" (in_bom yes) (on_board yes)',
+                '      (property "Reference" "U" (at 0 2.54 0) (effects (font (size 1.27 1.27))))',
+                f'      (property "Value" "{comp["pcb_part"]}" (at 0 -2.54 0) (effects (font (size 1.27 1.27))))',
+                f'      (symbol "{comp["id"]}_0_1"',
+                f'        (rectangle (start -5.08 {half_h:.2f}) (end 5.08 {-half_h:.2f}) (stroke (width 0.254) (type default)) (fill (type background)))',
+                "      )",
+                f'      (symbol "{comp["id"]}_1_1"',
+            ]
+        )
+        for p_idx, pad in enumerate(pins):
+            side_left = (p_idx % 2 == 0)
+            px = -7.62 if side_left else 7.62
+            ang = 0 if side_left else 180
+            py = round(half_h - 2.54 - (p_idx // 2) * 2.54, 2)
+            lib_sym_lines.append(
+                f'        (pin passive line (at {px:.2f} {py:.2f} {ang}) (length 2.54) '
+                f'(name "{pad["pin_name"]}" (effects (font (size 1.27 1.27)))) '
+                f'(number "{pad["num"]}" (effects (font (size 1.27 1.27)))))'
+            )
+        lib_sym_lines.extend(["      )", "    )"])
+    lib_sym_lines.append("  )")
+
     lines = [
-        "(kicad_sch",
-        "  (version 20231120)",
-        '  (generator "tvashter")',
-        '  (generator_version "0.4")',
+        "(kicad_sch (version 20230121) (generator tvashter)",
         f'  (uuid "{_uid(project_name + ":sch")}")',
         '  (paper "A4")',
         "  (title_block",
         f'    (title "{project_name}")',
         '    (company "Tvashter Studio")',
         "  )",
+        *lib_sym_lines,
     ]
-    for idx, blk in enumerate(blocks):
-        x = 50.8 + (idx % 4) * 50.8
-        y = 50.8 + (idx // 4) * 45.72
-        ref = blk.get("designator", f"U{idx + 1}")
-        val = blk.get("pcb_part", blk["name"])
-        fp = blk.get("footprint", "")
-        lcsc = blk.get("lcsc", "")
+    for idx, comp in enumerate(components):
+        x = 50.8 + (idx % 4) * 55.88
+        y = 50.8 + (idx // 4) * 55.88
+        ref = comp["designator"]
+        val = comp["pcb_part"]
+        fp = comp["footprint"]
+        lcsc = comp["lcsc"]
         lines.extend(
             [
-                f'  (symbol (lib_id "Tvashter:{blk["id"]}") (at {x:.2f} {y:.2f} 0) (unit 1)',
+                f'  (symbol (lib_id "Tvashter:{comp["id"]}") (at {x:.2f} {y:.2f} 0) (unit 1)',
+                "    (in_bom yes) (on_board yes) (dnp no)",
                 f'    (uuid "{_uid("sym:" + ref)}")',
-                f'    (property "Reference" "{ref}" (at {x:.2f} {y - 5.08:.2f} 0))',
-                f'    (property "Value" "{val}" (at {x:.2f} {y + 5.08:.2f} 0))',
-                f'    (property "Footprint" "{fp}" (at {x:.2f} {y + 7.62:.2f} 0))',
-                f'    (property "LCSC" "{lcsc}" (at {x:.2f} {y + 10.16:.2f} 0))',
+                f'    (property "Reference" "{ref}" (at {x:.2f} {y - 7.62:.2f} 0) (effects (font (size 1.27 1.27))))',
+                f'    (property "Value" "{val}" (at {x:.2f} {y + 7.62:.2f} 0) (effects (font (size 1.27 1.27))))',
+                f'    (property "Footprint" "{fp}" (at {x:.2f} {y + 10.16:.2f} 0) (effects (font (size 1.27 1.27)) hide))',
+                f'    (property "LCSC" "{lcsc}" (at {x:.2f} {y + 12.70:.2f} 0) (effects (font (size 1.27 1.27)) hide))',
+                f'    (instances (project "{project_name}" (path "/{_uid(project_name + ":sch")}" (reference "{ref}") (unit 1))))',
                 "  )",
             ]
         )
-    for idx, conn in enumerate(ecad.get("connections", [])):
-        ly = 135.0 + idx * 5.08
-        lines.append(
-            f'  (label "{conn["net"]}" (at 50.8 {ly:.2f} 0) (uuid "{_uid(f"net:{idx}")}"))'
-        )
+        # Emit wire stub + net label attached to each electrical pin
+        pins = comp["pads"]
+        half_h = max(3.81, (len(pins) * 2.54) / 2.0 + 1.27)
+        for p_idx, pad in enumerate(pins):
+            if not pad.get("net"):
+                continue
+            side_left = (p_idx % 2 == 0)
+            px = x + (-7.62 if side_left else 7.62)
+            wx = px + (-5.08 if side_left else 5.08)
+            py = round(y - (half_h - 2.54 - (p_idx // 2) * 2.54), 2)
+            pnum = pad["num"]
+            lines.append(
+                f'  (wire (pts (xy {px:.2f} {py:.2f}) (xy {wx:.2f} {py:.2f})) (stroke (width 0) (type default)) (uuid "{_uid(f"w:{ref}:{pnum}")}"))'
+            )
+            lines.append(
+                f'  (label "{pad["net"]}" (at {wx:.2f} {py:.2f} 0) (effects (font (size 1.27 1.27))) (uuid "{_uid(f"lbl:{ref}:{pnum}")}"))'
+            )
+
     lines.append(")")
     return "\n".join(lines) + "\n"
 
 
-def _generate_kicad_pcb(project_name: str, ecad: dict[str, Any], pcb_lx: float, pcb_ly: float) -> str:
-    """Emit a valid KiCad 8 S-expression PCB layout (``.kicad_pcb``) synced to ``specs/interfaces.yaml``."""
-    blocks = ecad.get("blocks", [])
-    nets = sorted({c["net"] for c in ecad.get("connections", [])} | {"GND"})
-    pwr_w = float(ecad.get("pcb_trace_width_mm", {}).get("power", 0.5))
+def _generate_kicad_pcb(
+    project_name: str,
+    ecad: dict[str, Any],
+    pcb_lx: float,
+    pcb_ly: float,
+    routed: dict[str, Any] | None = None,
+) -> str:
+    """Emit a KiCad 7/8/9 standards-compliant PCB layout (``.kicad_pcb``) with real IPC copper pads & pin-level routing."""
+    from .autorouter import route_pcb_netlist
+
+    if routed is None:
+        routed = route_pcb_netlist(ecad, pcb_lx, pcb_ly)
+
+    components = routed.get("components", [])
+    net_names: set[str] = {"GND"}
+    for c in components:
+        for pad in c.get("pads", []):
+            if pad.get("net"):
+                net_names.add(str(pad["net"]))
+    for seg in routed.get("segments", []):
+        if seg.get("net"):
+            net_names.add(str(seg["net"]))
+    nets = sorted(net_names)
 
     lines = [
-        "(kicad_pcb",
-        "  (version 20240108)",
-        '  (generator "tvashter")',
-        '  (generator_version "0.4")',
+        "(kicad_pcb (version 20221018) (generator tvashter)",
         "  (general (thickness 1.6))",
         '  (paper "A4")',
         "  (layers",
         '    (0 "F.Cu" signal)',
         '    (31 "B.Cu" signal)',
+        '    (36 "B.SilkS" user "B.Silkscreen")',
+        '    (37 "F.SilkS" user "F.Silkscreen")',
+        '    (38 "B.Mask" user)',
+        '    (39 "F.Mask" user)',
         '    (44 "Edge.Cuts" user)',
+        '    (48 "B.Fab" user)',
+        '    (49 "F.Fab" user)',
+        "  )",
+        "  (setup",
+        "    (pad_to_mask_clearance 0.05)",
+        "    (pcbplotparams (layerselection 0x00010fc_ffffffff) (plot_on_all_layers_selection 0x0000000_00000000) (outputformat 1))",
         "  )",
         '  (net 0 "")',
     ]
@@ -220,7 +296,7 @@ def _generate_kicad_pcb(project_name: str, ecad: dict[str, Any], pcb_lx: float, 
 
     # Exact Edge.Cuts mechanical board outline
     lines.append(
-        f'  (gr_rect (start 0 0) (end {pcb_lx:.2f} {pcb_ly:.2f}) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "{_uid("edge")}"))'
+        f'  (gr_rect (start 0 0) (end {pcb_lx:.2f} {pcb_ly:.2f}) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (tstamp "{_uid("edge")}"))'
     )
 
     # 4 M2.5 mounting holes aligned to mechanical standoffs (3.5mm inset from corners)
@@ -230,30 +306,45 @@ def _generate_kicad_pcb(project_name: str, ecad: dict[str, Any], pcb_lx: float, 
     ):
         lines.extend(
             [
-                f'  (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at {hx:.2f} {hy:.2f}) (uuid "{_uid(f"mh:{idx}")}")',
+                f'  (footprint "MountingHole:MountingHole_2.7mm_M2.5" (layer "F.Cu") (at {hx:.2f} {hy:.2f}) (tstamp "{_uid(f"mh:{idx}")}")',
+                f'    (fp_text reference "H{idx}" (at 0 -2.2) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.15))))',
+                f'    (fp_text value "M2.5" (at 0 2.2) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.15))))',
                 '    (pad "" np_thru_hole circle (at 0 0) (size 2.7 2.7) (drill 2.7) (layers "*.Cu" "*.Mask"))',
                 "  )",
             ]
         )
 
-    # Component footprints + decoupling caps
-    for blk in blocks:
-        px, py = blk.get("pos_mm", [pcb_lx / 2.0, pcb_ly / 2.0])
-        ref = blk.get("designator", "U1")
-        fp = blk.get("footprint", "Package_SO:SOIC-8")
+    # Component footprints WITH REAL IPC COPPER PADS & NET BINDINGS
+    for comp in components:
+        px, py = comp["pos_mm"]
+        rot = float(comp.get("rotation_deg", 0.0))
+        ref = comp["designator"]
+        fp = comp["footprint"]
+        at_expr = f"(at {px:.2f} {py:.2f} {rot:.1f})" if abs(rot) > 0.01 else f"(at {px:.2f} {py:.2f})"
         lines.extend(
             [
-                f'  (footprint "{fp}" (layer "F.Cu") (at {float(px):.2f} {float(py):.2f}) (uuid "{_uid("fp:" + ref)}")',
-                f'    (fp_text reference "{ref}" (at 0 -2.5) (layer "F.SilkS"))',
-                f'    (fp_text value "{blk.get("pcb_part", blk["name"])}" (at 0 2.5) (layer "F.Fab"))',
-                "  )",
+                f'  (footprint "{fp}" (layer "F.Cu") {at_expr} (tstamp "{_uid("fp:" + ref)}")',
+                f'    (fp_text reference "{ref}" (at 0 -2.5) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.15))))',
+                f'    (fp_text value "{comp["pcb_part"]}" (at 0 2.5) (layer "F.Fab") (effects (font (size 0.8 0.8) (thickness 0.15))))',
             ]
         )
+        for pad in comp.get("pads", []):
+            pnet = str(pad.get("net", ""))
+            pnid = net_ids.get(pnet, 0)
+            net_clause = f'(net {pnid} "{pnet}")' if pnet else ""
+            if pad["type"] == "thru_hole":
+                lines.append(
+                    f'    (pad "{pad["num"]}" thru_hole circle (at {pad["local_x_mm"]:.3f} {pad["local_y_mm"]:.3f}) '
+                    f'(size {pad["w_mm"]:.2f} {pad["h_mm"]:.2f}) (drill {pad["drill_mm"]:.2f}) (layers "*.Cu" "*.Mask") {net_clause})'
+                )
+            else:
+                lines.append(
+                    f'    (pad "{pad["num"]}" smd roundrect (at {pad["local_x_mm"]:.3f} {pad["local_y_mm"]:.3f}) '
+                    f'(size {pad["w_mm"]:.2f} {pad["h_mm"]:.2f}) (layers "F.Cu" "F.Mask") (roundrect_rratio 0.25) {net_clause})'
+                )
+        lines.append("  )")
 
-    # 2-Layer A* Manhattan Autorouted copper segments, vias, and B.Cu GND copper pour
-    from .autorouter import route_pcb_netlist
-
-    routed = route_pcb_netlist(ecad, pcb_lx, pcb_ly)
+    # Pin-to-Pin 2-Layer A* Autorouted copper segments & vias
     for idx, seg in enumerate(routed["segments"]):
         sx, sy = seg["start_mm"]
         ex, ey = seg["end_mm"]
@@ -261,13 +352,13 @@ def _generate_kicad_pcb(project_name: str, ecad: dict[str, Any], pcb_lx: float, 
         layer = seg["layer"]
         nid = net_ids.get(seg["net"], 0)
         lines.append(
-            f'  (segment (start {sx:.2f} {sy:.2f}) (end {ex:.2f} {ey:.2f}) (width {w:.2f}) (layer "{layer}") (net {nid}) (uuid "{_uid(f"seg:{idx}")}"))'
+            f'  (segment (start {sx:.3f} {sy:.3f}) (end {ex:.3f} {ey:.3f}) (width {w:.3f}) (layer "{layer}") (net {nid}) (tstamp "{_uid(f"seg:{idx}")}"))'
         )
     for idx, via in enumerate(routed["vias"]):
         vx, vy = via["at_mm"]
         nid = net_ids.get(via["net"], 0)
         lines.append(
-            f'  (via (at {vx:.2f} {vy:.2f}) (size {via["size_mm"]:.2f}) (drill {via["drill_mm"]:.2f}) (layers "F.Cu" "B.Cu") (net {nid}) (uuid "{_uid(f"via:{idx}")}"))'
+            f'  (via (at {vx:.3f} {vy:.3f}) (size {via["size_mm"]:.2f}) (drill {via["drill_mm"]:.2f}) (layers "F.Cu" "B.Cu") (net {nid}) (tstamp "{_uid(f"via:{idx}")}"))'
         )
 
     # Full B.Cu GND copper pour zone
@@ -275,7 +366,7 @@ def _generate_kicad_pcb(project_name: str, ecad: dict[str, Any], pcb_lx: float, 
     poly_pts = " ".join(f"(xy {pt[0]:.2f} {pt[1]:.2f})" for pt in routed["ground_pour"]["polygon_mm"])
     lines.extend(
         [
-            f'  (zone (net {gnd_nid}) (net_name "GND") (layer "B.Cu") (uuid "{_uid("zone:gnd")}")',
+            f'  (zone (net {gnd_nid}) (net_name "GND") (layer "B.Cu") (tstamp "{_uid("zone:gnd")}")',
             "    (connect_pads (clearance 0.25))",
             "    (min_thickness 0.25)",
             "    (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3))",
@@ -416,7 +507,7 @@ def _write_jlcpcb_fab_pack(
 
 
 def build_kicad_and_fab_pack(project_root: Path) -> dict[str, Any]:
-    """Generate autorouted KiCad schematic & PCB files, run ERC/DRC verification, and emit JLCPCB Fab Pack."""
+    """Generate pin-level autorouted KiCad schematic & PCB files, run spatial DRC + kicad-cli validation, and emit JLCPCB Fab Pack."""
     from .autorouter import route_pcb_netlist
 
     doc = ensure_block_diagram(project_root)
@@ -432,25 +523,77 @@ def build_kicad_and_fab_pack(project_root: Path) -> dict[str, Any]:
     sch_path = kicad_dir / "main.kicad_sch"
     pcb_path = kicad_dir / "main.kicad_pcb"
 
-    routed = route_pcb_netlist(ecad, pcb_lx, pcb_ly)
-    sch_path.write_text(_generate_kicad_sch(project_name, ecad), encoding="utf-8")
-    pcb_path.write_text(_generate_kicad_pcb(project_name, ecad, pcb_lx, pcb_ly), encoding="utf-8")
+    routed = route_pcb_netlist(ecad, pcb_lx, pcb_ly, pin_level=True)
+    sch_path.write_text(_generate_kicad_sch(project_name, ecad, pcb_lx=pcb_lx, pcb_ly=pcb_ly), encoding="utf-8")
+    pcb_path.write_text(_generate_kicad_pcb(project_name, ecad, pcb_lx, pcb_ly, routed=routed), encoding="utf-8")
 
     fab = _write_jlcpcb_fab_pack(project_root, ecad, pcb_lx, pcb_ly, routed=routed)
     verification = verify_electronics(project_root)
+
+    # Validate generated KiCad files with real native kicad-cli when installed
+    kicad_cli = shutil.which("kicad-cli")
+    kicad_native_status: dict[str, Any] = {
+        "installed": kicad_cli is not None,
+        "pcb_gerbers_ok": False,
+        "pcb_drill_ok": False,
+        "sch_netlist_ok": False,
+        "native_gerber_count": 0,
+    }
+    if kicad_cli:
+        native_dir = project_root / "elec" / "fab_pack" / "kicad_native"
+        native_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            g_res = subprocess.run(
+                [kicad_cli, "pcb", "export", "gerbers", "-o", str(native_dir), "-l", "F.Cu,B.Cu,Edge.Cuts,F.SilkS,F.Mask", str(pcb_path)],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if g_res.returncode == 0:
+                gbrs = list(native_dir.glob("*.g*"))
+                kicad_native_status["pcb_gerbers_ok"] = len(gbrs) >= 3
+                kicad_native_status["native_gerber_count"] = len(gbrs)
+
+            d_res = subprocess.run(
+                [kicad_cli, "pcb", "export", "drill", "-o", str(native_dir) + "/", str(pcb_path)],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            kicad_native_status["pcb_drill_ok"] = d_res.returncode == 0 and any(native_dir.glob("*.drl"))
+
+            net_out = kicad_dir / "main.net"
+            s_res = subprocess.run(
+                [kicad_cli, "sch", "export", "netlist", "-o", str(net_out), str(sch_path)],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            kicad_native_status["sch_netlist_ok"] = s_res.returncode == 0 and net_out.exists()
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     return {
         "kicad_sch": str(sch_path.relative_to(project_root)),
         "kicad_pcb": str(pcb_path.relative_to(project_root)),
         "fab_pack": fab,
+        "kicad_native": kicad_native_status,
         "autoroute": {
             "router": routed["router"],
+            "pin_level": routed["pin_level"],
+            "pad_count": routed["pad_count"],
+            "component_count": routed["component_count"],
+            "diff_pair_spec": routed["diff_pair_spec"],
             "routed_count": routed["routed_count"],
             "unrouted_count": routed["unrouted_count"],
             "segment_count": routed["segment_count"],
             "via_count": routed["via_count"],
             "total_trace_length_mm": routed["total_trace_length_mm"],
             "drc_passed": routed["drc_passed"],
+            "spatial_drc": routed["spatial_drc"],
         },
         "verification": verification,
     }

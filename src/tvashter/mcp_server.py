@@ -353,6 +353,16 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": "Redo a previously undone workspace edit and rebuild.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "tvashter_ecad_drc",
+        "description": "Run pin-level 2-layer PCB autorouting + spatial geometry DRC (trace-to-trace clearance, edge clearance, mounting hole keepout, via annular ring, 90-Ohm USB diff-pair skew).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_ecad_roundtrip",
+        "description": "Import manual component placement and board outline edits made in KiCad (elec/kicad/main.kicad_pcb) back into elec/block_diagram.yaml and specs/interfaces.yaml.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 
@@ -706,6 +716,17 @@ class TvashterMCPHandler:
             asm = build_assembly(self.project_root)
             export_assembly(asm, self.project_root)
             return {**res, "total_mass_g": asm.total_mass_g}
+
+        if name == "tvashter_ecad_drc":
+            from .ecad import autoroute_project_pcb
+
+            routed = autoroute_project_pcb(self.project_root)
+            return {"drc_passed": routed["drc_passed"], "spatial_drc": routed["spatial_drc"], "diff_pair_spec": routed["diff_pair_spec"], "pad_count": routed["pad_count"]}
+
+        if name == "tvashter_ecad_roundtrip":
+            from .ecad import sync_from_kicad_pcb
+
+            return sync_from_kicad_pcb(self.project_root)
 
         raise KeyError(f"Unknown tool: {name}")
 

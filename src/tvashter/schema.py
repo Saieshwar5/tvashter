@@ -29,6 +29,12 @@ class Box3D:
     cutaway_lift: bool = False
     locked_by_human: bool = False
     material_name: str = ""
+    shape: str = "box"  # "box" | "rounded_box" | "cylinder" | "tube" | "cone" | "imported_mesh"
+    fillet_mm: float = 0.0
+    wall_mm: float = 0.0
+    top_radius_ratio: float = 1.0
+    emboss_text: str = ""
+    mesh_triangles: list[list[list[float]]] | None = None
 
     @property
     def bounds(self) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
@@ -41,8 +47,25 @@ class Box3D:
 
     @property
     def volume_mm3(self) -> float:
-        sx, sy, sz = self.size
-        return max(0.0, sx) * max(0.0, sy) * max(0.0, sz)
+        import math
+
+        sx, sy, sz = max(0.0, self.size[0]), max(0.0, self.size[1]), max(0.0, self.size[2])
+        if self.shape == "cylinder":
+            rx, ry = sx / 2.0, sy / 2.0
+            return math.pi * rx * ry * sz
+        if self.shape == "tube":
+            r_out = min(sx, sy) / 2.0
+            r_in = max(0.0, r_out - max(self.wall_mm, 0.5))
+            return math.pi * (r_out * r_out - r_in * r_in) * sz
+        if self.shape == "cone":
+            r1 = min(sx, sy) / 2.0
+            r2 = max(0.0, r1 * self.top_radius_ratio)
+            return (math.pi * sz / 3.0) * (r1 * r1 + r1 * r2 + r2 * r2)
+        if self.shape == "rounded_box" and self.fillet_mm > 0.0:
+            r = min(self.fillet_mm, sx / 2.0, sy / 2.0)
+            corner_cut = (4.0 - math.pi) * r * r
+            return max(0.0, (sx * sy - corner_cut) * sz)
+        return sx * sy * sz
 
     @property
     def mass_g(self) -> float:
@@ -59,6 +82,11 @@ class Box3D:
             "category": self.category,
             "source_file": self.source_file,
             "semantic_tag": self.semantic_tag,
+            "shape": self.shape,
+            "fillet_mm": round(self.fillet_mm, 3),
+            "wall_mm": round(self.wall_mm, 3),
+            "top_radius_ratio": round(self.top_radius_ratio, 3),
+            "emboss_text": self.emboss_text,
             "center_mm": [round(v, 3) for v in self.center],
             "size_mm": [round(v, 3) for v in self.size],
             "bounds_min_mm": [round(v, 3) for v in bmin],

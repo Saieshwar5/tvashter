@@ -546,6 +546,40 @@ def create_app(project_root: Path) -> FastAPI:
             "bytes": len(content),
         }
 
+    # ---------------- Verified Parts Library, DFM, Templates & Desktop Launchers ----------------
+    @app.get("/api/library")
+    def api_library(q: str = "", category: str | None = None) -> dict[str, Any]:
+        from .library import search_parts
+
+        matches = search_parts(query=q, category=category)
+        return {"count": len(matches), "parts": matches}
+
+    @app.get("/api/templates")
+    def api_templates() -> dict[str, Any]:
+        from .engine import TEMPLATE_CATALOG
+
+        return {"templates": TEMPLATE_CATALOG}
+
+    @app.get("/api/dfm")
+    def api_dfm(preset: str = "DEFAULT_FDM") -> dict[str, Any]:
+        from .engine import FAB_PRESETS, run_dfm_analysis
+
+        assembly = build_assembly(_root())
+        try:
+            report = run_dfm_analysis(assembly, _root(), preset=preset)
+        except KeyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"dfm": report, "presets": list(FAB_PRESETS.keys())}
+
+    @app.post("/api/launch/{app_name}")
+    def api_launch_tool(app_name: str, execute: bool = False) -> dict[str, Any]:
+        from .engine import launch_external_tool
+
+        try:
+            return launch_external_tool(app_name, _root(), execute=execute)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     # ---------------- Renders & Exports ----------------
     @app.get("/api/renders/{view_name}.png")
     def api_render_png(view_name: str) -> FileResponse:
@@ -570,6 +604,10 @@ def create_app(project_root: Path) -> FastAPI:
             path = root / ".tvashter" / "build" / "enclosure.stl"
             media = "model/stl"
             filename = "enclosure.stl"
+        elif fmt == "step":
+            path = root / ".tvashter" / "build" / "assembly.step"
+            media = "application/step"
+            filename = "assembly.step"
         else:
             raise HTTPException(status_code=404, detail="Unsupported export format")
         if not path.exists():

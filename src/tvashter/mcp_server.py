@@ -1,0 +1,283 @@
+"""Unified local MCP (Model Context Protocol) JSON-RPC 2.0 stdio server for Tvashter.
+
+Shared across Claude Code CLI (`claude`), OpenAI Codex CLI (`codex`), and
+Antigravity CLI (`agy`) so every agent uses the exact same physical build,
+verification, measurement, rendering, and human-pin tools.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any, TextIO
+
+from . import __version__
+from .engine import build_assembly, export_assembly, measure_parts, render_views, verify_assembly
+from .pins import list_pins, resolve_pin
+from .workspace import find_project_root, update_params
+from .yaml_io import load_yaml_file
+
+MCP_PROTOCOL_VERSION = "2024-11-05"
+
+TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "name": "tvashter_status",
+        "description": "Inspect Tvashter product workspace status: active parameters (with human lock flags), outer envelope, mass, Hardware CI summary, and open 3D human pins.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_build",
+        "description": "Compile the parametric 3D assembly and export .glb, printable .stl, and semantic assembly.meta.json.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_verify",
+        "description": "Run deterministic Hardware CI physical checks (collisions, lid clearance, wall strength, envelope budget, mass budget, USB-C alignment).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_render",
+        "description": "Render multi-angle and cutaway PNG previews into .tvashter/renders/ so agents can visually inspect geometry.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "views": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["iso", "cutaway", "front", "top"]},
+                    "description": "Optional list of views to render (defaults to all 4).",
+                }
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_measure",
+        "description": "Measure exact millimeter clearance or collision overlap volume between two named parts.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "part_a": {"type": "string", "description": "First part_id (e.g. battery_cell)"},
+                "part_b": {"type": "string", "description": "Second part_id (e.g. enclosure_lid)"},
+            },
+            "required": ["part_a", "part_b"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_get_pins",
+        "description": "Read human spatial 3D review pins dropped in the Studio UI.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_resolved": {"type": "boolean", "default": False},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_update_params",
+        "description": "Update unlocked parameters in specs/params.yaml, then automatically rebuild and re-verify Hardware CI. Fails if any requested parameter is locked by the human.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "updates": {
+                    "type": "object",
+                    "description": "Map of parameter names to new values (e.g. {\"case_height_mm\": 28.0}).",
+                }
+            },
+            "required": ["updates"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_resolve_pin",
+        "description": "Mark a human 3D spatial pin as resolved after fixing and verifying the design.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pin_id": {"type": "string", "description": "Pin identifier (e.g. pin_001)"},
+                "resolution_note": {"type": "string", "description": "Summary of what changed and verified measurements."},
+            },
+            "required": ["pin_id"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+
+class TvashterMCPHandler:
+    """Handles MCP JSON-RPC 2.0 requests for a Tvashter workspace."""
+
+    def __init__(self, project_root: Path) -> None:
+        self.project_root = project_root.resolve()
+
+    def execute_tool(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        args = arguments or {}
+
+        if name == "tvashter_status":
+            assembly = build_assembly(self.project_root)
+            report = verify_assembly(assembly, self.project_root)
+            params_doc = load_yaml_file(self.project_root / "specs" / "params.yaml")
+            return {
+                "project_root": str(self.project_root),
+                "project_name": assembly.project_name,
+                "backend": assembly.backend,
+                "outer_envelope_mm": assembly.outer_envelope_mm,
+                "total_mass_g": assembly.total_mass_g,
+                "part_ids": [p.part_id for p in assembly.parts],
+                "parameters": params_doc.get("parameters", {}),
+                "verification": report.to_dict(),
+                "open_pins": list_pins(self.project_root, include_resolved=False),
+            }
+
+        if name == "tvashter_build":
+            assembly = build_assembly(self.project_root)
+            exports = export_assembly(assembly, self.project_root)
+            return {
+                "project_name": assembly.project_name,
+                "backend": assembly.backend,
+                "exports": exports,
+                "meta": assembly.to_meta_dict(),
+            }
+
+        if name == "tvashter_verify":
+            assembly = build_assembly(self.project_root)
+            report = verify_assembly(assembly, self.project_root)
+            return report.to_dict()
+
+        if name == "tvashter_render":
+            assembly = build_assembly(self.project_root)
+            report = verify_assembly(assembly, self.project_root)
+            views = args.get("views")
+            rendered = render_views(assembly, self.project_root, report=report, views=views)
+            return {
+                "renders": rendered,
+                "absolute_paths": {k: str((self.project_root / v).resolve()) for k, v in rendered.items()},
+                "passed": report.passed,
+            }
+
+        if name == "tvashter_measure":
+            assembly = build_assembly(self.project_root)
+            return measure_parts(assembly, str(args["part_a"]), str(args["part_b"]))
+
+        if name == "tvashter_get_pins":
+            include_resolved = bool(args.get("include_resolved", False))
+            return {"pins": list_pins(self.project_root, include_resolved=include_resolved)}
+
+        if name == "tvashter_update_params":
+            updates = args.get("updates")
+            if not isinstance(updates, dict) or not updates:
+                raise ValueError("'updates' must be a non-empty object of parameter names and values.")
+            result = update_params(self.project_root, updates, actor="agent")
+            assembly = build_assembly(self.project_root)
+            exports = export_assembly(assembly, self.project_root)
+            report = verify_assembly(assembly, self.project_root)
+            renders = render_views(assembly, self.project_root, report=report)
+            return {
+                "applied": result["applied"],
+                "exports": exports,
+                "renders": renders,
+                "verification": report.to_dict(),
+            }
+
+        if name == "tvashter_resolve_pin":
+            return resolve_pin(
+                self.project_root,
+                pin_id=str(args["pin_id"]),
+                resolution_note=str(args.get("resolution_note", "")),
+            )
+
+        raise KeyError(f"Unknown tool: {name}")
+
+    def handle_request(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        """Process a single JSON-RPC 2.0 request and return a response (or None for notifications)."""
+        req_id = message.get("id")
+        method = message.get("method", "")
+        params = message.get("params") or {}
+
+        # Notifications carry no id and expect no reply
+        if req_id is None and method.startswith("notifications/"):
+            return None
+
+        try:
+            if method == "initialize":
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "protocolVersion": MCP_PROTOCOL_VERSION,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "tvashter", "version": __version__},
+                    },
+                }
+
+            if method == "ping":
+                return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+            if method == "tools/list":
+                return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOL_DEFINITIONS}}
+
+            if method == "tools/call":
+                tool_name = params.get("name", "")
+                tool_args = params.get("arguments") or {}
+                try:
+                    data = self.execute_tool(tool_name, tool_args)
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "content": [{"type": "text", "text": json.dumps(data, indent=2)}],
+                            "isError": False,
+                        },
+                    }
+                except Exception as exc:  # noqa: BLE001 - report clean tool error to agent
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "content": [{"type": "text", "text": f"Error: {exc}"}],
+                            "isError": True,
+                        },
+                    }
+
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": f"Method not found: {method}"},
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32603, "message": str(exc)},
+            }
+
+
+def serve_stdio(project_root: Path | None = None, stdin: TextIO | None = None, stdout: TextIO | None = None) -> None:
+    """Run the MCP server loop over newline-delimited JSON-RPC stdio."""
+    root = find_project_root(project_root)
+    handler = TvashterMCPHandler(root)
+    in_stream = stdin or sys.stdin
+    out_stream = stdout or sys.stdout
+
+    for line in in_stream:
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            msg = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            err = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {exc}"},
+            }
+            out_stream.write(json.dumps(err) + "\n")
+            out_stream.flush()
+            continue
+
+        reply = handler.handle_request(msg)
+        if reply is not None:
+            out_stream.write(json.dumps(reply) + "\n")
+            out_stream.flush()

@@ -378,6 +378,61 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "tvashter_comments_list",
+        "description": "List threaded 3D design-review comments and overall release sign-off status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "part_id": {"type": "string"},
+                "status": {"type": "string", "enum": ["open", "resolved", "approved"]},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_comment_add",
+        "description": "Create a 3D pinned review comment thread attached to a part and optional [x,y,z] coordinate.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "body": {"type": "string"},
+                "author": {"type": "string", "default": "AI Reviewer"},
+                "part_id": {"type": "string", "default": ""},
+                "point_mm": {"type": "array", "items": {"type": "number"}},
+                "category": {"type": "string", "default": "review"},
+            },
+            "required": ["body"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_printer_send",
+        "description": "Slice current 3D assembly to G-code and upload (optionally starting print) to a registered OctoPrint, Klipper Moonraker, or Bambu LAN printer.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "printer_id": {"type": "string"},
+                "start_print": {"type": "boolean", "default": False},
+                "layer_height_mm": {"type": "number", "default": 0.2},
+            },
+            "required": ["printer_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_fab_quote",
+        "description": "Package real Gerber/BOM/STEP artifacts and request an instant quote from JLCPCB, PCBWay, or Xometry.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "vendor": {"type": "string", "enum": ["jlcpcb", "xometry", "pcbway"], "default": "jlcpcb"},
+                "process": {"type": "string", "enum": ["pcba", "cnc", "fdm", "sla"], "default": "pcba"},
+                "qty": {"type": "integer", "default": 10},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -753,6 +808,50 @@ class TvashterMCPHandler:
                 load_n=float(args["load_n"]) if args.get("load_n") is not None else None,
                 power_w=float(args["power_w"]) if args.get("power_w") is not None else None,
                 max_iterations=int(args.get("max_iterations", 4)),
+            )
+
+        if name == "tvashter_comments_list":
+            from .comments import get_review_signoff_summary, list_comments
+
+            return {
+                "comments": list_comments(
+                    self.project_root,
+                    part_id=args.get("part_id"),
+                    status=args.get("status"),
+                ),
+                "summary": get_review_signoff_summary(self.project_root),
+            }
+
+        if name == "tvashter_comment_add":
+            from .comments import create_comment
+
+            return create_comment(
+                self.project_root,
+                body=str(args["body"]),
+                author=str(args.get("author", "AI Reviewer")),
+                part_id=str(args.get("part_id", "")),
+                point_mm=args.get("point_mm"),
+                category=str(args.get("category", "review")),
+            )
+
+        if name == "tvashter_printer_send":
+            from .printers import send_project_to_printer
+
+            return send_project_to_printer(
+                self.project_root,
+                str(args["printer_id"]),
+                start_print=bool(args.get("start_print", False)),
+                layer_height_mm=float(args.get("layer_height_mm", 0.2)),
+            )
+
+        if name == "tvashter_fab_quote":
+            from .suppliers import submit_fab_quote
+
+            return submit_fab_quote(
+                self.project_root,
+                vendor=str(args.get("vendor", "jlcpcb")),
+                process=str(args.get("process", "pcba")),
+                qty=int(args.get("qty", 10)),
             )
 
         raise KeyError(f"Unknown tool: {name}")

@@ -32,7 +32,6 @@ from ..engine import (
 )
 from ..history import ensure_baseline_history, record_history_point
 from ..sim import run_industrial_sim_suite
-from ..workspace import init_project, update_params
 from ..yaml_io import dump_yaml_file, load_yaml_file
 from .concepts import build_lock_tradeoff_card
 from .runner import stream_provider_turn
@@ -517,6 +516,8 @@ def run_autonomous_design_loop(
     apply_brief: bool = True,
 ) -> dict[str, Any]:
     """Run a full closed-loop autonomous engineering cycle: Brief -> CAD/ECAD -> Real Solvers -> Diagnose -> Repair -> Re-Verify."""
+    from ..workspace import init_project, update_params
+
     ensure_baseline_history(project_root, label="Before autonomous design loop")
 
     plan = plan_with_frontier_provider(project_root, brief or "Smart connected physical product", provider=provider) if brief else {

@@ -122,6 +122,8 @@ class AppearanceUpdateRequest(BaseModel):
     theme: str | None = None
     chat_side: str | None = None
     units: str | None = None
+    ui_mode: str | None = None
+    onboarding_completed: bool | None = None
 
 
 class PartMaterialRequest(BaseModel):
@@ -174,7 +176,10 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
     initial_root = project_root.resolve()
     state: dict[str, Path] = {"active_root": initial_root, "projects_base": initial_root.parent}
     web_html = Path(__file__).resolve().parent / "web" / "index.html"
+    from .collab import CollabHub
+
     hub = _EventHub()
+    collab_hub = CollabHub()
 
     # Ensure initial project is in the Studio registry
     if (initial_root / "tvashter.yaml").exists():
@@ -225,10 +230,12 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             else []
         )
 
+        from .comments import get_review_signoff_summary, list_comments
         from .engine.emboss import list_emboss_features
         from .engine.feature_tree import load_feature_tree
         from .engine.sketch import list_sketches
         from .history import get_history_status
+        from .printers import _redact_printer, list_printers
 
         return {
             "version": __version__,
@@ -247,6 +254,13 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             "history": get_history_status(root),
             "feature_tree": load_feature_tree(root),
             "sketches": list_sketches(root),
+            "comments": list_comments(root),
+            "review_signoff": get_review_signoff_summary(root),
+            "collab": {
+                "revision": collab_hub.get_revision(root),
+                "peers": collab_hub.list_peers(root),
+            },
+            "printers": [_redact_printer(p) for p in list_printers()],
             "projects": list_registered_projects(),
             "providers": list_providers(project_root=root),
             "appearance": load_studio_config()["appearance"],
@@ -674,6 +688,10 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             updates["chat_side"] = req.chat_side
         if req.units is not None:
             updates["units_display"] = req.units
+        if req.ui_mode is not None:
+            updates["ui_mode"] = req.ui_mode
+        if req.onboarding_completed is not None:
+            updates["onboarding_completed"] = req.onboarding_completed
         return update_appearance(updates)
 
     @app.post("/api/sync-agents")
@@ -1336,6 +1354,186 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
         snap = _full_snapshot(do_render=True)
         hub.notify("autonomous_design_completed", {"passed": res["all_gates_passed"], "iterations": res["iterations_run"]})
         return {"result": res, "state": snap}
+
+    # ---------------- v1.9.5 Real-Time Collab, 3D Review Comments, Direct 3D Printers & Live Fab Quotes ----------------
+    @app.websocket("/ws/collab")
+    async def ws_collab(websocket: WebSocket, user: str = "Engineer") -> None:
+        root = _root()
+        peer = await collab_hub.join(root, websocket, user_name=user)
+        try:
+            while True:
+                raw = await websocket.receive_text()
+                try:
+                    payload = json.loads(raw)
+                except json.JSONDecodeError:
+                    payload = {"type": "ping"}
+                if isinstance(payload, dict):
+                    await collab_hub.handle_message(root, peer, payload)
+        except WebSocketDisconnect:
+            await collab_hub.leave(root, peer.client_id)
+
+    @app.get("/api/collab/presence")
+    def api_collab_presence() -> dict[str, Any]:
+        root = _root()
+        return {
+            "project_root": str(root),
+            "revision": collab_hub.get_revision(root),
+            "peers": collab_hub.list_peers(root),
+        }
+
+    @app.post("/api/collab/check-rev")
+    def api_collab_check_rev(payload: dict[str, Any]) -> dict[str, Any]:
+        expected = payload.get("expected_rev")
+        res = collab_hub.check_optimistic_lock(_root(), int(expected) if expected is not None else None)
+        if not res["ok"]:
+            raise HTTPException(status_code=409, detail=res)
+        if payload.get("bump", False):
+            res["current_rev"] = collab_hub.bump_revision(_root())
+        return res
+
+    @app.get("/api/comments")
+    def api_list_comments(part_id: str | None = None, status: str | None = None) -> dict[str, Any]:
+        from .comments import get_review_signoff_summary, list_comments
+
+        root = _root()
+        return {
+            "comments": list_comments(root, part_id=part_id, status=status),
+            "summary": get_review_signoff_summary(root),
+        }
+
+    @app.get("/api/comments/summary")
+    def api_comments_summary() -> dict[str, Any]:
+        from .comments import get_review_signoff_summary
+
+        return get_review_signoff_summary(_root())
+
+    @app.post("/api/comments")
+    def api_create_comment(payload: dict[str, Any]) -> dict[str, Any]:
+        from .comments import create_comment, get_review_signoff_summary
+
+        root = _root()
+        try:
+            item = create_comment(
+                root,
+                body=str(payload.get("body", "")),
+                author=str(payload.get("author", "Engineer")),
+                part_id=str(payload.get("part_id", "")),
+                point_mm=payload.get("point_mm"),
+                category=str(payload.get("category", "review")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        hub.notify("comment_created", {"comment_id": item["id"], "part_id": item["part_id"]})
+        return {"comment": item, "summary": get_review_signoff_summary(root)}
+
+    @app.post("/api/comments/{comment_id}/reply")
+    def api_reply_comment(comment_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        from .comments import add_comment_reply
+
+        try:
+            item = add_comment_reply(
+                _root(),
+                comment_id,
+                body=str(payload.get("body", "")),
+                author=str(payload.get("author", "Engineer")),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        hub.notify("comment_replied", {"comment_id": comment_id})
+        return {"comment": item}
+
+    @app.post("/api/comments/{comment_id}/status")
+    def api_comment_status(comment_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        from .comments import get_review_signoff_summary, update_comment_status
+
+        root = _root()
+        try:
+            item = update_comment_status(
+                root,
+                comment_id,
+                status=str(payload.get("status", "resolved")),
+                actor=str(payload.get("actor", "Lead Engineer")),
+                note=str(payload.get("note", "")),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        hub.notify("comment_status_updated", {"comment_id": comment_id, "status": item["status"]})
+        return {"comment": item, "summary": get_review_signoff_summary(root)}
+
+    @app.get("/api/printers")
+    def api_list_printers() -> dict[str, Any]:
+        from .printers import _redact_printer, list_printers
+
+        return {"printers": [_redact_printer(p) for p in list_printers()]}
+
+    @app.post("/api/printers")
+    def api_register_printer(payload: dict[str, Any]) -> dict[str, Any]:
+        from .printers import register_printer
+
+        try:
+            prn = register_printer(
+                name=str(payload.get("name", "Workshop Printer")),
+                kind=str(payload.get("kind", "octoprint")),
+                base_url=str(payload.get("base_url", "")),
+                api_key=str(payload.get("api_key", "")),
+                bed_mm=payload.get("bed_mm"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"printer": prn}
+
+    @app.delete("/api/printers/{printer_id}")
+    def api_delete_printer(printer_id: str) -> dict[str, Any]:
+        from .printers import delete_printer
+
+        if not delete_printer(printer_id):
+            raise HTTPException(status_code=404, detail=f"Printer {printer_id!r} not found")
+        return {"deleted": True, "printer_id": printer_id}
+
+    @app.get("/api/printers/{printer_id}/status")
+    def api_printer_status(printer_id: str) -> dict[str, Any]:
+        from .printers import query_printer_status
+
+        try:
+            return query_printer_status(printer_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/printers/{printer_id}/print")
+    def api_printer_send(printer_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .printers import send_project_to_printer
+
+        body = payload or {}
+        try:
+            return send_project_to_printer(
+                _root(),
+                printer_id,
+                start_print=bool(body.get("start_print", False)),
+                layer_height_mm=float(body.get("layer_height_mm", 0.2)),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/suppliers/fab-quote")
+    def api_suppliers_fab_quote(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .suppliers import submit_fab_quote
+
+        body = payload or {}
+        try:
+            return submit_fab_quote(
+                _root(),
+                vendor=str(body.get("vendor", "jlcpcb")),
+                process=str(body.get("process", "pcba")),
+                qty=int(body.get("qty", 10)),
+                endpoint_url=body.get("endpoint_url"),
+                api_key=body.get("api_key"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     from .org import mount_http_mcp
 

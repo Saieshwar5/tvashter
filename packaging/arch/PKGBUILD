@@ -1,0 +1,44 @@
+# Maintainer: Tvashter Contributors <https://github.com/Saieshwar5/tvashter>
+pkgname=tvashter
+pkgver=1.5.0
+pkgrel=1
+pkgdesc="Local-first AI-native Physical Product Engineering Studio (CAD, ECAD, Physics Sim & AI Org MCP)"
+arch=('any')
+url="https://github.com/Saieshwar5/tvashter"
+license=('Apache-2.0')
+depends=(
+  'python>=3.11'
+  'python-fastapi'
+  'python-uvicorn'
+  'python-pillow'
+  'python-pydantic'
+  'python-multipart'
+)
+makedepends=(
+  'python-build'
+  'python-installer'
+  'python-wheel'
+  'python-setuptools'
+)
+optdepends=(
+  'freecad: Native B-Rep STEP editing & inspection'
+  'kicad: Native schematic/PCB inspection and kicad-cli STEP export'
+  'blender: Cycles GPU photoreal studio renders & 360-degree turntables'
+  'orca-slicer: Native headless 3D print slicing & G-code'
+  'gmsh: Native 3D volumetric finite element meshing'
+  'calculix-ccx: Native 3D volumetric structural FEA solver'
+  'poppler: Native pdftotext datasheet indexing'
+)
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  python -m installer --destdir="${pkgdir}" dist/*.whl
+  install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+}

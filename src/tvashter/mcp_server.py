@@ -289,6 +289,21 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "tvashter_simulate_industrial",
+        "description": "Run industrial solver deck generators & numerical models: Gmsh+CalculiX 3D volumetric FEA (.geo/.inp), Elmer CFD coupled thermal/airflow (.sif), MuJoCo MJCF robotics/drone dynamics (.xml), and Blender HDRI 360-degree turntable script.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "load_n": {"type": "number", "default": 25.0},
+                "power_w": {"type": "number", "default": 1.8},
+                "ambient_c": {"type": "number", "default": 25.0},
+                "airflow_m_s": {"type": "number", "default": 0.15},
+                "payload_g": {"type": "number", "default": 150.0},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -555,6 +570,20 @@ class TvashterMCPHandler:
             assembly = build_assembly(self.project_root)
             bom = generate_bom(assembly, self.project_root, fab_preset=str(args.get("fab_preset", "JLCPCB_MJF")))
             return quote_bom_suppliers(bom, use_live_api=True)
+
+        if name == "tvashter_simulate_industrial":
+            from .sim import run_industrial_sim_suite
+
+            assembly = build_assembly(self.project_root)
+            return run_industrial_sim_suite(
+                assembly,
+                self.project_root,
+                load_n=float(args.get("load_n", 25.0)),
+                power_w=float(args.get("power_w", 1.8)),
+                ambient_c=float(args.get("ambient_c", 25.0)),
+                airflow_m_s=float(args.get("airflow_m_s", 0.15)),
+                payload_g=float(args.get("payload_g", 150.0)),
+            )
 
         raise KeyError(f"Unknown tool: {name}")
 

@@ -169,7 +169,7 @@ def _slugify(name: str) -> str:
     return slug or "tvashter-project"
 
 
-def create_app(project_root: Path) -> FastAPI:
+def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> FastAPI:
     """Build the FastAPI local Studio daemon for a given Tvashter product directory."""
     initial_root = project_root.resolve()
     state: dict[str, Path] = {"active_root": initial_root, "projects_base": initial_root.parent}
@@ -1042,6 +1042,73 @@ def create_app(project_root: Path) -> FastAPI:
 
         return {"events": read_audit_log(limit=limit)}
 
+    @app.get("/api/org/webhooks")
+    def api_org_list_webhooks() -> dict[str, Any]:
+        from .org import list_webhooks
+
+        return {"webhooks": [{k: v for k, v in h.items() if k != "secret"} for h in list_webhooks()]}
+
+    @app.post("/api/org/webhooks")
+    def api_org_register_webhook(payload: dict[str, Any]) -> dict[str, Any]:
+        from .org import register_webhook
+
+        try:
+            return register_webhook(
+                url=str(payload["url"]),
+                events=payload.get("events"),
+                secret=str(payload.get("secret", "")),
+                label=str(payload.get("label", "")),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/org/webhooks/{webhook_id}")
+    def api_org_delete_webhook(webhook_id: str) -> dict[str, Any]:
+        from .org import delete_webhook
+
+        if not delete_webhook(webhook_id):
+            raise HTTPException(status_code=404, detail="Webhook not found")
+        return {"deleted": True, "webhook_id": webhook_id}
+
+    @app.get("/api/sim/industrial")
+    def api_sim_industrial(
+        load_n: float = 25.0,
+        power_w: float = 1.8,
+        ambient_c: float = 25.0,
+        airflow_m_s: float = 0.15,
+        payload_g: float = 150.0,
+    ) -> dict[str, Any]:
+        from .sim import run_industrial_sim_suite
+
+        root = _root()
+        assembly = build_assembly(root)
+        return run_industrial_sim_suite(
+            assembly,
+            root,
+            load_n=load_n,
+            power_w=power_w,
+            ambient_c=ambient_c,
+            airflow_m_s=airflow_m_s,
+            payload_g=payload_g,
+        )
+
+    @app.get("/api/voice/status")
+    def api_voice_status() -> dict[str, Any]:
+        from .voice import detect_whisper
+
+        return detect_whisper()
+
+    @app.post("/api/voice/transcribe")
+    async def api_voice_transcribe(file: UploadFile = File(...)) -> dict[str, Any]:
+        from .voice import transcribe_audio_file
+
+        root = _root()
+        tmp_dir = root / ".tvashter" / "voice"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        dest = tmp_dir / Path(file.filename or "clip.wav").name
+        dest.write_bytes(await file.read())
+        return transcribe_audio_file(dest)
+
     from .org import mount_http_mcp
 
     mount_http_mcp(
@@ -1049,6 +1116,7 @@ def create_app(project_root: Path) -> FastAPI:
         get_active_root=_root,
         set_active_root=lambda p: state.__setitem__("active_root", p),
         projects_base=state["projects_base"],
+        rate_limit_per_min=mcp_rate_limit,
     )
 
     return app

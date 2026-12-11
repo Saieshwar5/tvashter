@@ -28,6 +28,7 @@ class Box3D:
     mass_override_g: float | None = None
     cutaway_lift: bool = False
     locked_by_human: bool = False
+    material_name: str = ""
 
     @property
     def bounds(self) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
@@ -65,6 +66,7 @@ class Box3D:
             "volume_mm3": round(self.volume_mm3, 2),
             "mass_g": self.mass_g,
             "color_hex": self.color_hex,
+            "material_name": self.material_name,
             "cutaway_lift": self.cutaway_lift,
             "locked_by_human": self.locked_by_human,
             "faces": [
@@ -161,7 +163,7 @@ class VerificationReport:
 
 @dataclass
 class SpatialPin:
-    """Human review comment anchored to a specific 3D part and point."""
+    """Human review guidance anchored to a 3D part, sketch, area, or ghost move."""
 
     id: str
     part_id: str
@@ -172,6 +174,12 @@ class SpatialPin:
     status: str = "open"  # "open" | "resolved"
     created_at: str = ""
     resolved_note: str = ""
+    kind: str = "pin"  # "pin" | "sketch" | "area" | "move_ghost"
+    badge_number: int = 1
+    camera_angle: dict[str, Any] = field(default_factory=dict)
+    sketch_image: str = ""
+    area_bounds_mm: list[list[float]] | None = None
+    move_target_mm: list[float] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

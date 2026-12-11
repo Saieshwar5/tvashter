@@ -1092,6 +1092,29 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             payload_g=payload_g,
         )
 
+    @app.get("/api/sim/benchmarks")
+    def api_sim_benchmarks() -> dict[str, Any]:
+        from .sim import run_all_benchmarks
+
+        return run_all_benchmarks()
+
+    @app.get("/api/sim/fields")
+    def api_sim_fields(kind: str = "fea", run_if_missing: bool = True) -> dict[str, Any]:
+        from .sim import run_calculix_volumetric_fea, run_elmer_cfd_thermal
+
+        root = _root()
+        sim_dir = root / ".tvashter" / "sim"
+        target = sim_dir / ("thermal_field.json" if kind == "thermal" else "fea_field.json")
+        if not target.exists() and run_if_missing:
+            asm = build_assembly(root)
+            if kind == "thermal":
+                run_elmer_cfd_thermal(asm, root)
+            else:
+                run_calculix_volumetric_fea(asm, root)
+        if not target.exists():
+            return {"kind": kind, "nodes": []}
+        return {"kind": kind, **json.loads(target.read_text(encoding="utf-8"))}
+
     @app.get("/api/voice/status")
     def api_voice_status() -> dict[str, Any]:
         from .voice import detect_whisper

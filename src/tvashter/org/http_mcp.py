@@ -30,6 +30,7 @@ TOOL_REQUIRED_SCOPE: dict[str, str] = {
     "tvashter_power_budget": "read_only",
     "tvashter_simulate": "read_only",
     "tvashter_simulate_industrial": "read_only",
+    "tvashter_run_benchmarks": "read_only",
     "tvashter_bom": "read_only",
     "tvashter_supplier_quote": "read_only",
     "tvashter_deliver": "read_only",

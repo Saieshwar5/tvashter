@@ -304,6 +304,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "tvashter_run_benchmarks",
+        "description": "Execute classical analytical physics benchmarks (CalculiX C3D20R cantilever beam FEA, SciPy 3D FVM thermal energy conservation, MuJoCo static pendulum torque) to prove solver numerical accuracy.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 
@@ -584,6 +589,11 @@ class TvashterMCPHandler:
                 airflow_m_s=float(args.get("airflow_m_s", 0.15)),
                 payload_g=float(args.get("payload_g", 150.0)),
             )
+
+        if name == "tvashter_run_benchmarks":
+            from .sim import run_all_benchmarks
+
+            return run_all_benchmarks()
 
         raise KeyError(f"Unknown tool: {name}")
 

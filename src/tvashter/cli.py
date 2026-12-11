@@ -8,17 +8,16 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .agents.providers import list_providers, run_second_opinion_audit
 from .agents.sync import sync_agent_configs
 from .agents.worktree import create_variant_worktree, list_variant_worktrees, remove_variant_worktree
+from .chat_store import compare_snapshots, create_snapshot, list_snapshots, restore_snapshot
+from .doctor import run_doctor
 from .engine import build_assembly, export_assembly, measure_parts, render_views, verify_assembly
 from .mcp_server import serve_stdio
 from .pins import create_pin, list_pins, resolve_pin
+from .registry import get_design_rules, save_design_rules
 from .workspace import find_project_root, init_project
-
-
-def _print_json_or_pretty(data: object, as_json: bool) -> None:
-    if as_json:
-        print(json.dumps(data, indent=2))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,7 +32,18 @@ def main(argv: list[str] | None = None) -> int:
     p_init = sub.add_parser("init", help="Create a new Tvashter physical product workspace")
     p_init.add_argument("directory", help="Target directory for the new product workspace")
     p_init.add_argument("--name", default=None, help="Human-friendly product name")
+    p_init.add_argument("--empty", action="store_true", help="Start with a calm empty 3D workspace")
     p_init.add_argument("--json", action="store_true", dest="as_json")
+
+    # doctor
+    p_doc = sub.add_parser("doctor", help="Check Arch/Linux engineering tools and Claude/Codex/Antigravity CLI status")
+    p_doc.add_argument("--root", default=None)
+    p_doc.add_argument("--json", action="store_true", dest="as_json")
+
+    # providers
+    p_prov = sub.add_parser("providers", help="Inspect Claude, Codex & Antigravity CLI install and login status")
+    p_prov.add_argument("--root", default=None)
+    p_prov.add_argument("--json", action="store_true", dest="as_json")
 
     # build
     p_build = sub.add_parser("build", help="Build 3D assembly (.glb, .stl, assembly.meta.json)")
@@ -44,6 +54,12 @@ def main(argv: list[str] | None = None) -> int:
     p_verify = sub.add_parser("verify", help="Run deterministic Hardware CI checks")
     p_verify.add_argument("--root", default=None, help="Project root directory")
     p_verify.add_argument("--json", action="store_true", dest="as_json")
+
+    # audit (Second Opinion)
+    p_audit = sub.add_parser("audit", help="Run independent Second Opinion pre-manufacturing audit")
+    p_audit.add_argument("--reviewer", default="agy", choices=["claude", "codex", "agy"])
+    p_audit.add_argument("--root", default=None)
+    p_audit.add_argument("--json", action="store_true", dest="as_json")
 
     # render
     p_render = sub.add_parser("render", help="Render multi-angle and cutaway PNG inspection previews")
@@ -62,6 +78,32 @@ def main(argv: list[str] | None = None) -> int:
     p_sync = sub.add_parser("sync-agents", help="Sync rules, MCP config & skills for Claude, Codex & Antigravity CLIs")
     p_sync.add_argument("--root", default=None)
     p_sync.add_argument("--json", action="store_true", dest="as_json")
+
+    # rules
+    p_rules = sub.add_parser("rules", help="View or add Global / Project plain-English Design Rules")
+    rules_sub = p_rules.add_subparsers(dest="rules_cmd", required=True)
+    p_r_ls = rules_sub.add_parser("list", help="List Global and Project design rules")
+    p_r_ls.add_argument("--root", default=None)
+    p_r_add = rules_sub.add_parser("add", help="Add a plain-English design rule")
+    p_r_add.add_argument("rule")
+    p_r_add.add_argument("--scope", default="project", choices=["global", "project"])
+    p_r_add.add_argument("--root", default=None)
+
+    # snapshot
+    p_snap = sub.add_parser("snapshot", help="Create, list, compare, or restore visual design checkpoints")
+    snap_sub = p_snap.add_subparsers(dest="snap_cmd", required=True)
+    p_s_mk = snap_sub.add_parser("create", help="Save a restorable visual checkpoint")
+    p_s_mk.add_argument("--label", default="Manual checkpoint")
+    p_s_mk.add_argument("--root", default=None)
+    p_s_ls = snap_sub.add_parser("list", help="List saved checkpoints")
+    p_s_ls.add_argument("--root", default=None)
+    p_s_res = snap_sub.add_parser("restore", help="Restore a saved checkpoint")
+    p_s_res.add_argument("snap_id")
+    p_s_res.add_argument("--root", default=None)
+    p_s_cmp = snap_sub.add_parser("compare", help="Compare a snapshot against current live design")
+    p_s_cmp.add_argument("snap_id")
+    p_s_cmp.add_argument("--other", default=None)
+    p_s_cmp.add_argument("--root", default=None)
 
     # pin
     p_pin = sub.add_parser("pin", help="Manage human spatial 3D review pins")
@@ -104,13 +146,40 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "init":
-        res = init_project(Path(args.directory), name=args.name)
+        res = init_project(Path(args.directory), name=args.name, empty_workspace=args.empty)
         if args.as_json:
             print(json.dumps(res, indent=2))
         else:
             print(f"Initialized Tvashter workspace: {res['root']}")
             print("Synced CLI configs for: Claude CLI, Codex CLI, Antigravity CLI")
             print(f"Next steps:\n  cd {res['root']}\n  tvashter build && tvashter verify && tvashter dev")
+        return 0
+
+    if args.command == "doctor":
+        maybe_root = Path(args.root).resolve() if args.root else None
+        report = run_doctor(project_root=maybe_root)
+        if args.as_json:
+            print(json.dumps(report, indent=2))
+        else:
+            print(f"Tvashter Doctor — Python {report['python']} on {report['os']}")
+            print("\nAI CLI Providers:")
+            for pr in report["providers"]:
+                print(f"  [{pr['status']:13s}] {pr['display_name']:20s} ({pr['auth_detail']})")
+            print("\nLinux Engineering Workers:")
+            for t in report["linux_tools"]:
+                mark = "OK  " if t["installed"] else "MISS"
+                hint = "" if t["installed"] else f" -> {t['arch_hint']}"
+                print(f"  [{mark}] {t['id']:14s} ({t['category']}){hint}")
+        return 0
+
+    if args.command == "providers":
+        maybe_root = Path(args.root).resolve() if args.root else None
+        provs = list_providers(project_root=maybe_root)
+        if args.as_json:
+            print(json.dumps(provs, indent=2))
+        else:
+            for pr in provs:
+                print(f"{pr['display_name']:20s} | {pr['status']:13s} | {pr['auth_detail']}")
         return 0
 
     if args.command == "mcp":
@@ -144,6 +213,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\nOverall: {'PASS' if report.passed else 'FAIL'} | Est. Print: {report.estimated_print_minutes} min | Mass: {report.total_mass_g} g")
         return 0 if report.passed else 1
 
+    if args.command == "audit":
+        audit = run_second_opinion_audit(root, reviewer_provider=args.reviewer)
+        if args.as_json:
+            print(json.dumps(audit, indent=2))
+        else:
+            print(f"Second Opinion Audit ({args.reviewer}) — {audit['project_name']}")
+            for f in audit["findings"]:
+                print(f"  [{f['severity'].upper():8s}] {f['area']}: {f['message']}")
+        return 0 if audit["passed_hard_checks"] else 1
+
     if args.command == "render":
         assembly = build_assembly(root)
         report = verify_assembly(assembly, root)
@@ -175,6 +254,30 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for agent_name, files in synced.items():
                 print(f"{agent_name}: {', '.join(files)}")
+        return 0
+
+    if args.command == "rules":
+        if args.rules_cmd == "list":
+            print(json.dumps(get_design_rules(root), indent=2))
+        elif args.rules_cmd == "add":
+            cur = get_design_rules(root)
+            if args.scope == "global":
+                updated = save_design_rules(global_rules=[*cur["global"], args.rule], project_root=root)
+            else:
+                updated = save_design_rules(project_rules=[*cur["project"], args.rule], project_root=root)
+            sync_agent_configs(root)
+            print(json.dumps(updated, indent=2))
+        return 0
+
+    if args.command == "snapshot":
+        if args.snap_cmd == "create":
+            print(json.dumps(create_snapshot(root, label=args.label), indent=2))
+        elif args.snap_cmd == "list":
+            print(json.dumps(list_snapshots(root), indent=2))
+        elif args.snap_cmd == "restore":
+            print(json.dumps(restore_snapshot(root, args.snap_id), indent=2))
+        elif args.snap_cmd == "compare":
+            print(json.dumps(compare_snapshots(root, args.snap_id, args.other), indent=2))
         return 0
 
     if args.command == "pin":

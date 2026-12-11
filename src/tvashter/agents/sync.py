@@ -7,6 +7,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from ..registry import get_design_rules
 from ..yaml_io import load_yaml_file
 
 
@@ -18,24 +19,36 @@ def _resolve_tvashter_command() -> tuple[str, list[str]]:
     return sys.executable, ["-m", "tvashter.cli", "mcp"]
 
 
-def _build_handbook(project_name: str) -> str:
+def _build_handbook(project_name: str, rules: dict[str, list[str]]) -> str:
+    global_block = "\n".join(f"- {r}" for r in rules.get("global", [])) or "- (None)"
+    proj_block = "\n".join(f"- {r}" for r in rules.get("project", [])) or "- (None)"
     return f"""# {project_name} — Tvashter Product Engineering Handbook
 
 This repository is a **Tvashter** physical product workspace shared between humans and AI CLI agents (**Claude CLI**, **Codex CLI**, and **Antigravity CLI**).
+
+## Communication Style (Creative Co-Founder)
+- Speak in plain, clear language and explain physical trade-offs simply without unnecessary jargon.
+- Always respect `locked_by_human: true` parameters; if a request conflicts with a locked dimension, explain the exact trade-off and offer 1-click alternatives.
 
 ## Single Source of Truth
 - `specs/requirements.yaml` — Hard product constraints (size limits, mass budget, minimum wall thickness, clearances).
 - `specs/params.yaml` — Shared parametric dimensions and **Human Lock** flags (`locked_by_human: true`).
 - `specs/interfaces.yaml` — Mechanical ↔ Electrical contract (PCB outline, USB-C port position, mounting holes).
 - `mech/assembly.py` — Parametric 3D assembly script.
-- `lab/workshop_profiles.yaml` — Real-world machine tolerances (e.g., 3D printer hole shrinkage).
+- `lab/workshop_profiles.yaml` — Real-world machine tolerances (online fabs & printer shrinkage offsets).
+
+## My Design Rules (Global)
+{global_block}
+
+## My Design Rules (This Project)
+{proj_block}
 
 ## Mandatory Engineering Loop (Closed-Loop Verification)
-1. Call `tvashter_status` and `tvashter_get_pins` first to see active human 3D pins and failing checks.
+1. Call `tvashter_status` and `tvashter_get_pins` first to see active human 3D pins, Pencil sketches, and failing checks.
 2. **Never modify parameters marked `locked_by_human: true`** without explicit human approval.
-3. After any edit, run `tvashter_build`, `tvashter_verify`, and `tvashter_render`.
+3. After any edit, run `tvashter_build`, `tvashter_verify`, and `tvashter_render` (up to 3 self-fix retries if a check fails).
 4. **Always inspect the rendered PNGs** (`.tvashter/renders/iso.png` and `.tvashter/renders/cutaway.png`) before claiming a design change is complete.
-5. Never invent off-the-shelf component dimensions from memory — verify against `specs/interfaces.yaml` or `elec/datasheets/`.
+5. Never invent off-the-shelf component dimensions or pinouts from memory — verify against the Parts Library or `elec/datasheets/`.
 """
 
 
@@ -72,7 +85,8 @@ def sync_agent_configs(project_root: Path) -> dict[str, list[str]]:
     manifest = load_yaml_file(project_root / "tvashter.yaml")
     project_name = str(manifest.get("project", {}).get("name", project_root.name))
 
-    handbook = _build_handbook(project_name)
+    rules = get_design_rules(project_root)
+    handbook = _build_handbook(project_name, rules)
     skill_md = _build_skill_md()
     cmd, args = _resolve_tvashter_command()
     mcp_args = [*args, "--root", str(project_root.resolve())]

@@ -168,6 +168,50 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": "Generate synchronized MCU starter firmware (fw/include/pin_map.h, fw/src/main.cpp, fw/platformio.ini) matching exact PCB GPIO pins.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "tvashter_simulate",
+        "description": "Run full physics simulations: Structural stress/deflection/drop FEA (+ blue-to-red stress_heatmap.png), Thermal enclosure resistance network (+ thermal_heatmap.png), and 3D Center-of-Mass / tipping stability / swept kinematics.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "load_n": {"type": "number", "default": 25.0},
+                "drop_height_m": {"type": "number", "default": 1.2},
+                "ambient_c": {"type": "number", "default": 25.0},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_bom",
+        "description": "Generate itemized multi-tier costed BOM (Qty 1 / 10 / 100 / 1000) and export bom_costed.csv + InvenTree-compatible bom_inventree.json.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fab_preset": {"type": "string", "default": "JLCPCB_MJF"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_calibrate",
+        "description": "Update lab/workshop_profiles.yaml hole shrinkage and XY scale compensation from physical digital caliper readings.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target_hole_mm": {"type": "number"},
+                "measured_hole_mm": {"type": "number"},
+                "target_outer_mm": {"type": "number", "default": 20.0},
+                "measured_outer_mm": {"type": "number", "default": 20.0},
+            },
+            "required": ["target_hole_mm", "measured_hole_mm"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_render_studio",
+        "description": "Generate Blender 4.x studio showcase script and high-resolution 1280x720 studio_hero.png product render.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 
@@ -304,6 +348,53 @@ class TvashterMCPHandler:
             from .ecad import generate_firmware
 
             return generate_firmware(self.project_root)
+
+        if name == "tvashter_simulate":
+            from .sim import run_kinematics_sim, run_structural_sim, run_thermal_sim
+
+            assembly = build_assembly(self.project_root)
+            structural = run_structural_sim(
+                assembly,
+                self.project_root,
+                load_n=float(args.get("load_n", 25.0)),
+                drop_height_m=float(args.get("drop_height_m", 1.2)),
+            )
+            thermal = run_thermal_sim(
+                assembly,
+                self.project_root,
+                ambient_c=float(args.get("ambient_c", 25.0)),
+            )
+            kinematics = run_kinematics_sim(assembly)
+            return {
+                "passed": structural["passed"] and thermal["passed"] and kinematics["passed"],
+                "structural": structural,
+                "thermal": thermal,
+                "kinematics": kinematics,
+            }
+
+        if name == "tvashter_bom":
+            from .bom import generate_bom
+
+            assembly = build_assembly(self.project_root)
+            return generate_bom(assembly, self.project_root, fab_preset=str(args.get("fab_preset", "JLCPCB_MJF")))
+
+        if name == "tvashter_calibrate":
+            from .bom import calibrate_workshop
+
+            return calibrate_workshop(
+                self.project_root,
+                target_hole_mm=float(args["target_hole_mm"]),
+                measured_hole_mm=float(args["measured_hole_mm"]),
+                target_outer_mm=float(args.get("target_outer_mm", 20.0)),
+                measured_outer_mm=float(args.get("measured_outer_mm", 20.0)),
+            )
+
+        if name == "tvashter_render_studio":
+            from .sim import render_studio_showcase
+
+            assembly = build_assembly(self.project_root)
+            export_assembly(assembly, self.project_root)
+            return render_studio_showcase(assembly, self.project_root)
 
         raise KeyError(f"Unknown tool: {name}")
 

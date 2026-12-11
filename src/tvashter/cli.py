@@ -137,6 +137,28 @@ def main(argv: list[str] | None = None) -> int:
     p_mcp = sub.add_parser("mcp", help="Run the unified JSON-RPC 2.0 MCP stdio server")
     p_mcp.add_argument("--root", default=None, help="Project root directory")
 
+    # simulate
+    p_sim = sub.add_parser("simulate", help="Run structural FEA, thermal, and kinematics/stability simulations")
+    p_sim.add_argument("--root", default=None)
+    p_sim.add_argument("--load-n", type=float, default=25.0)
+    p_sim.add_argument("--ambient-c", type=float, default=25.0)
+    p_sim.add_argument("--json", action="store_true", dest="as_json")
+
+    # bom
+    p_bom = sub.add_parser("bom", help="Generate multi-tier costed BOM (Qty 1/10/100/1000) & InvenTree JSON")
+    p_bom.add_argument("--root", default=None)
+    p_bom.add_argument("--preset", default="JLCPCB_MJF")
+    p_bom.add_argument("--json", action="store_true", dest="as_json")
+
+    # calibrate
+    p_cal = sub.add_parser("calibrate", help="Calibrate physical printer hole shrinkage from digital caliper readings")
+    p_cal.add_argument("--target-hole", type=float, required=True)
+    p_cal.add_argument("--measured-hole", type=float, required=True)
+    p_cal.add_argument("--target-outer", type=float, default=20.0)
+    p_cal.add_argument("--measured-outer", type=float, default=20.0)
+    p_cal.add_argument("--root", default=None)
+    p_cal.add_argument("--json", action="store_true", dest="as_json")
+
     # dev
     p_dev = sub.add_parser("dev", help="Launch the local Tvashter Studio Workbench UI")
     p_dev.add_argument("--root", default=None, help="Project root directory")
@@ -306,6 +328,53 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(list_variant_worktrees(root), indent=2))
         elif args.var_cmd == "remove":
             print(json.dumps(remove_variant_worktree(root, args.name), indent=2))
+        return 0
+
+    if args.command == "simulate":
+        from .sim import run_kinematics_sim, run_structural_sim, run_thermal_sim
+
+        assembly = build_assembly(root)
+        structural = run_structural_sim(assembly, root, load_n=args.load_n)
+        thermal = run_thermal_sim(assembly, root, ambient_c=args.ambient_c)
+        kinematics = run_kinematics_sim(assembly)
+        payload = {
+            "passed": structural["passed"] and thermal["passed"] and kinematics["passed"],
+            "structural": structural,
+            "thermal": thermal,
+            "kinematics": kinematics,
+        }
+        if args.as_json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"[{'PASS' if structural['passed'] else 'FAIL'}] Structural: {structural['summary']}")
+            print(f"[{'PASS' if thermal['passed'] else 'FAIL'}] Thermal:    {thermal['summary']}")
+            print(f"[{'PASS' if kinematics['passed'] else 'FAIL'}] Kinematics: {kinematics['summary']}")
+        return 0 if payload["passed"] else 1
+
+    if args.command == "bom":
+        from .bom import generate_bom
+
+        assembly = build_assembly(root)
+        bom = generate_bom(assembly, root, fab_preset=args.preset)
+        if args.as_json:
+            print(json.dumps(bom, indent=2))
+        else:
+            t = bom["tiers"]
+            print(f"Costed BOM ({bom['item_count']} items, {bom['total_mass_g']} g):")
+            print(f"  Qty 1: ${t['qty_1_unit_usd']} | Qty 10: ${t['qty_10_unit_usd']} | Qty 100: ${t['qty_100_unit_usd']} | Qty 1000: ${t['qty_1000_unit_usd']}")
+        return 0
+
+    if args.command == "calibrate":
+        from .bom import calibrate_workshop
+
+        res = calibrate_workshop(
+            root,
+            target_hole_mm=args.target_hole,
+            measured_hole_mm=args.measured_hole,
+            target_outer_mm=args.target_outer,
+            measured_outer_mm=args.measured_outer,
+        )
+        print(json.dumps(res, indent=2))
         return 0
 
     if args.command == "dev":

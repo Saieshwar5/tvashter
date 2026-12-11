@@ -229,6 +229,39 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "tvashter_export_3mf",
+        "description": "Export the full multi-part, multi-color assembly in OPC-compliant .3mf format for OrcaSlicer, Bambu Studio, and PrusaSlicer.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_slice",
+        "description": "Slice printable parts via native OrcaSlicer/PrusaSlicer CLI or deterministic layer-by-layer slicer to produce G-code, exact layer count, filament grams, and print duration.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layer_height_mm": {"type": "number", "default": 0.2},
+                "infill_pct": {"type": "integer", "default": 20},
+                "material": {"type": "string", "default": "PETG"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_brep_feature",
+        "description": "Add a parametric B-Rep mechanical feature (screw_boss with heat-set insert pocket, vent_grille, snap_clip, cutout, or fillet) to a part and rebuild STEP/3MF/GLB.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["screw_boss", "vent_grille", "snap_clip", "cutout", "fillet"]},
+                "part_id": {"type": "string", "default": "enclosure_base"},
+                "params": {"type": "object", "default": {}},
+                "label": {"type": "string", "default": ""},
+            },
+            "required": ["kind"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -424,6 +457,49 @@ class TvashterMCPHandler:
                 svg_content=str(args.get("svg_content", "")),
                 depth_mm=float(args.get("depth_mm", 0.8)),
                 height_mm=float(args.get("height_mm", 6.0)),
+            )
+            assembly = build_assembly(self.project_root)
+            exports = export_assembly(assembly, self.project_root)
+            report = verify_assembly(assembly, self.project_root)
+            return {
+                "feature": feat,
+                "exports": exports,
+                "passed": report.passed,
+                "part_count": len(assembly.parts),
+            }
+
+        if name == "tvashter_export_3mf":
+            from .engine.brep import write_3mf
+
+            assembly = build_assembly(self.project_root)
+            out = write_3mf(assembly, self.project_root / ".tvashter" / "build" / "assembly.3mf")
+            return {
+                "threemf_path": str(out.relative_to(self.project_root)),
+                "absolute_path": str(out.resolve()),
+                "bytes": out.stat().st_size,
+            }
+
+        if name == "tvashter_slice":
+            from .engine.slicer import slice_assembly
+
+            assembly = build_assembly(self.project_root)
+            return slice_assembly(
+                assembly,
+                self.project_root,
+                layer_height_mm=float(args.get("layer_height_mm", 0.2)),
+                infill_pct=int(args.get("infill_pct", 20)),
+                material=str(args.get("material", "PETG")),
+            )
+
+        if name == "tvashter_brep_feature":
+            from .engine.brep import add_brep_feature
+
+            feat = add_brep_feature(
+                self.project_root,
+                kind=str(args["kind"]),
+                part_id=str(args.get("part_id", "enclosure_base")),
+                params=dict(args.get("params") or {}),
+                label=str(args.get("label", "")),
             )
             assembly = build_assembly(self.project_root)
             exports = export_assembly(assembly, self.project_root)

@@ -441,6 +441,15 @@ def build_assembly(project_root: Path) -> Assembly:
             parts.append(ep)
             existing_ids.add(ep.part_id)
 
+    # Append parametric B-Rep mechanical features (screw bosses, snap clips, vents, cutouts)
+    from .brep import build_brep_feature_parts
+
+    brep_parts = build_brep_feature_parts(project_root, parts)
+    for bp in brep_parts:
+        if bp.part_id not in existing_ids:
+            parts.append(bp)
+            existing_ids.add(bp.part_id)
+
     return Assembly(
         project_name=project_name,
         backend=backend,

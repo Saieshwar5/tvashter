@@ -60,8 +60,9 @@ def measure_parts(assembly: Assembly, part_a_id: str, part_b_id: str) -> dict[st
 
 
 def _should_skip_collision_pair(pa: Box3D, pb: Box3D) -> bool:
-    """Ignore intentional joined shell-to-shell seams, surface emboss reliefs, and PCB-to-USB-C overhang."""
-    if pa.semantic_tag in ("surface_emboss", "surface_deboss") or pb.semantic_tag in ("surface_emboss", "surface_deboss"):
+    """Ignore intentional joined shell-to-shell seams, surface reliefs/B-Rep features, and PCB-to-USB-C overhang."""
+    exempt_tags = ("surface_emboss", "surface_deboss", "brep_feature", "brep_cutout")
+    if pa.semantic_tag in exempt_tags or pb.semantic_tag in exempt_tags:
         return True
     cats = {pa.category, pb.category}
     # Adjacent enclosure shell walls are merged into a single printable solid

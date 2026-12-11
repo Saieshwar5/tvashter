@@ -862,6 +862,24 @@
             <button class="mini-btn ghost" data-compare="${escapeHtml(m.snapshot_id)}">Compare</button>
           </div>`;
       }
+      let extraCardsHtml = "";
+      if (Array.isArray(meta.concept_directions) && meta.concept_directions.length) {
+        extraCardsHtml += `<div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">` + meta.concept_directions.map((d, di) => `
+          <div style="padding:8px;border-radius:8px;background:var(--bg-elev);border:1px solid var(--border);">
+            <div class="row-between"><strong>${escapeHtml(d.title)}</strong><button class="mini-btn primary" data-pick-concept="${idx}:${di}">Build This</button></div>
+            <div class="muted" style="font-size:11.5px;">${escapeHtml(d.tagline)} • ~${d.est_mass_g}g • ~$${d.est_unit_cost_q100_usd}/u (Q100)</div>
+            <div class="muted" style="font-size:11px;">${escapeHtml(d.tradeoff)}</div>
+          </div>
+        `).join("") + `</div>`;
+      }
+      if (meta.tradeoff_card && Array.isArray(meta.tradeoff_card.choices)) {
+        extraCardsHtml += `<div style="padding:8px;border-radius:8px;background:var(--fail-soft);border:1px solid var(--fail);margin-top:4px;">
+          <div style="font-weight:600;font-size:11.5px;margin-bottom:6px;">🔒 Human Lock Trade-Off</div>
+          <div class="muted" style="font-size:11.5px;margin-bottom:6px;">${escapeHtml(meta.tradeoff_card.explanation)}</div>
+          <div class="msg-actions">` + meta.tradeoff_card.choices.map((ch, ci) =>
+            `<button class="mini-btn ${ci === 0 ? "primary" : ""}" data-lock-choice="${idx}:${ci}">${escapeHtml(ch.label)}</button>`
+          ).join("") + `</div></div>`;
+      }
       let suggHtml = "";
       if (idx === msgs.length - 1 && Array.isArray(meta.suggestions) && meta.suggestions.length) {
         suggHtml = `<div class="suggestion-row">` + meta.suggestions.map(s =>
@@ -874,9 +892,29 @@
           <span>${escapeHtml(m.effort || "")}</span>
         </div>
         <div class="msg-body">${escapeHtml(m.text || m.content || "")}</div>
-        ${stepsHtml}${actionsHtml}${suggHtml}
+        ${stepsHtml}${extraCardsHtml}${actionsHtml}${suggHtml}
       `;
       box.appendChild(div);
+    });
+    box.querySelectorAll("[data-pick-concept]").forEach(btn => {
+      btn.onclick = async () => {
+        const [mi, di] = btn.getAttribute("data-pick-concept").split(":").map(Number);
+        const dir = msgs[mi].metadata.concept_directions[di];
+        const res = await api("/api/concepts/select", { method: "POST", body: JSON.stringify({ direction_id: dir.id, template: dir.template, updates: dir.updates, title: dir.title }) });
+        S.data = res.state;
+        showToast(`Built ${dir.title}`);
+        renderAll();
+      };
+    });
+    box.querySelectorAll("[data-lock-choice]").forEach(btn => {
+      btn.onclick = async () => {
+        const [mi, ci] = btn.getAttribute("data-lock-choice").split(":").map(Number);
+        const ch = msgs[mi].metadata.tradeoff_card.choices[ci];
+        const res = await api("/api/locks/tradeoff", { method: "POST", body: JSON.stringify({ choice_id: ch.id, locked_keys: ch.locked_keys, updates: ch.updates }) });
+        S.data = res.state;
+        showToast("Applied lock trade-off decision");
+        renderAll();
+      };
     });
     box.querySelectorAll("[data-restore]").forEach(btn => {
       btn.onclick = () => doRestoreSnapshot(btn.getAttribute("data-restore"));
@@ -1734,12 +1772,31 @@
               <span class="badge ${p.installed ? "ok" : "neutral"}">${p.installed ? "Installed" : "Not Installed"} • ${escapeHtml(p.auth_detail || "")}</span>
             </div>
             <div class="muted" style="font-size:11.5px;">Install: <code>${escapeHtml(p.install_hint || "")}</code> &nbsp;|&nbsp; Login: <code>${escapeHtml(p.login_command || "")}</code></div>
+            <div class="row" style="margin-top:4px; flex-wrap:wrap;">
+              <button class="mini-btn" data-prov-act="${p.id}:status">Check Status</button>
+              <button class="mini-btn" data-prov-act="${p.id}:install">1-Click Install</button>
+              <button class="mini-btn primary" data-prov-act="${p.id}:login">Sign In</button>
+            </div>
             <div class="row" style="margin-top:4px;">
               <input class="text-input" id="ov-${p.id}" placeholder="Optional custom binary path override..." value="${escapeHtml((p.override && p.override.binary_path) || "")}" />
               <button class="mini-btn" data-save-ov="${p.id}">Save</button>
             </div>
           </div>
-        `).join("");
+        `).join("") + `<pre id="provSetupLog" class="info-card muted" style="display:none; font-size:11px; white-space:pre-wrap; max-height:140px; overflow:auto;"></pre>`;
+      body.querySelectorAll("[data-prov-act]").forEach(btn => {
+        btn.onclick = async () => {
+          const [pid, action] = btn.getAttribute("data-prov-act").split(":");
+          const logBox = $("provSetupLog");
+          logBox.style.display = "block";
+          logBox.textContent = `Running ${action} for ${pid}...`;
+          try {
+            const res = await api(`/api/providers/${pid}/setup`, { method: "POST", body: JSON.stringify({ action }) });
+            S.data.providers = res.providers;
+            logBox.textContent = `$ ${(res.setup.command || []).join(" ")}\n${res.setup.output || "(done)"}`;
+            showToast(`${pid} ${action} finished (rc=${res.setup.returncode})`);
+          } catch (e) { logBox.textContent = e.message; }
+        };
+      });
       body.querySelectorAll("[data-save-ov]").forEach(btn => {
         btn.onclick = async () => {
           const pid = btn.getAttribute("data-save-ov");

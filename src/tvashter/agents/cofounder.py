@@ -174,7 +174,18 @@ def handle_chat_turn(
     use_live_cli: bool = False,
 ) -> dict[str, Any]:
     """Execute one Creative Co-Founder conversation turn and persist chat + visual snapshot."""
+    from ..chat_store import load_chat
+    from .concepts import build_lock_tradeoff_card
+    from .providers import build_handoff_brief
+    from .runner import stream_provider_turn
+
     attachments = attachments or []
+    prior_msgs = load_chat(project_root)
+    prev_provider = next(
+        (m.get("provider") for m in reversed(prior_msgs) if m.get("role") == "assistant" and m.get("provider") in ("claude", "codex", "agy")),
+        None,
+    )
+
     user_msg = append_chat_message(
         project_root,
         role="user",
@@ -187,6 +198,18 @@ def handle_chat_turn(
     steps: list[dict[str, str]] = []
     notes: list[str] = []
     lock_warning = ""
+    tradeoff_card: dict[str, Any] | None = None
+    handoff_brief: dict[str, Any] | None = None
+
+    # Automatic Mid-Chat Handoff Brief when switching frontier CLIs
+    if prev_provider and prev_provider != provider_id:
+        handoff_brief = build_handoff_brief(
+            project_root,
+            from_provider=prev_provider,
+            to_provider=provider_id,
+            recent_messages=prior_msgs,
+        )
+        steps.append({"title": f"Injected Automatic Handoff Brief ({prev_provider} → {provider_id})", "status": "done"})
 
     # Step 1: Activate empty workspace if this is the first product prompt
     was_empty = _activate_workspace_if_empty(project_root)
@@ -197,32 +220,31 @@ def handle_chat_turn(
     before_assembly = build_assembly(project_root)
     before_mass = before_assembly.total_mass_g
 
-    # Step 2: Optionally invoke live installed frontier CLI if explicitly requested & ready
+    # Step 2: Optionally invoke live installed frontier CLI with streaming parser
     live_cli_note = ""
     if use_live_cli:
-        status = inspect_provider(provider_id, project_root=project_root)
-        if status.get("installed"):
-            try:
-                inv = build_cli_invocation(provider_id, message, project_root, effort=effort)
-                proc = subprocess.run(
-                    inv["command"],
-                    cwd=str(project_root),
-                    capture_output=True,
-                    text=True,
-                    timeout=90,
-                    check=False,
-                )
-                if proc.returncode == 0 and proc.stdout.strip():
-                    live_cli_note = proc.stdout.strip()[:1200]
-                    steps.append({"title": f"Executed live {status['display_name']} ({effort})", "status": "done"})
-            except (OSError, subprocess.SubprocessError):
-                pass
+        tokens: list[str] = []
+        for ev in stream_provider_turn(
+            project_root,
+            provider_id,
+            message,
+            effort=effort,
+            prev_provider=prev_provider,
+            recent_messages=prior_msgs,
+        ):
+            if ev["type"] == "tool":
+                steps.append({"title": f"CLI tool: {ev.get('tool')} ({ev.get('detail', '')[:50]})", "status": "done"})
+            elif ev["type"] == "token" and ev.get("text"):
+                tokens.append(ev["text"])
+        if tokens:
+            live_cli_note = "\n".join(tokens).strip()[:2000]
+            steps.append({"title": f"Streamed live response from {provider_id.upper()} ({effort})", "status": "done"})
 
     # Step 3: Apply structured parametric updates while respecting Human Locks
     params_doc = load_yaml_file(project_root / "specs" / "params.yaml")
+    params_map = params_doc.get("parameters", {})
     updates, actions = _parse_intent_updates(message, params_doc)
 
-    # Also inspect attached visual pins
     open_pins = list_pins(project_root, include_resolved=False)
     attached_pin_ids = {a.get("pin_id") for a in attachments if isinstance(a, dict) and a.get("pin_id")}
     if attached_pin_ids:
@@ -236,7 +258,9 @@ def handle_chat_turn(
             notes.append(f"Applied parametric changes: {applied_str}.")
         except PermissionError as exc:
             lock_warning = str(exc)
-            steps.append({"title": "Respected Human Lock guardrail", "status": "warn"})
+            locked_keys = [k for k in updates if isinstance(params_map.get(k), dict) and params_map[k].get("locked_by_human")]
+            tradeoff_card = build_lock_tradeoff_card(locked_keys or list(updates.keys()), updates)
+            steps.append({"title": "Respected Human Lock guardrail (Trade-Off Card ready)", "status": "warn"})
             notes.append(f"Stopped before modifying locked dimension: {lock_warning}")
         except (KeyError, ValueError) as exc:
             steps.append({"title": "Validated parameter bounds", "status": "warn"})
@@ -252,7 +276,7 @@ def handle_chat_turn(
         }
     )
 
-    # Step 5: Auto-fix collisions/clearances if user asked to fix or upgraded battery with fix intent
+    # Step 5: Auto-fix collisions/clearances if requested
     if (not report.passed) and ("autofix" in actions or (was_empty and not lock_warning)):
         fixes, fix_notes = _attempt_autofix(project_root)
         if fixes:
@@ -264,6 +288,8 @@ def handle_chat_turn(
                 steps.append({"title": "Auto-resolved fit & clearance checks", "status": "done" if report.passed else "warn"})
             except PermissionError as exc:
                 lock_warning = str(exc)
+                locked_keys = [k for k in fixes if isinstance(params_map.get(k), dict) and params_map[k].get("locked_by_human")]
+                tradeoff_card = build_lock_tradeoff_card(locked_keys or list(fixes.keys()), fixes)
                 notes.append(f"Auto-fix blocked by Human Lock: {lock_warning}")
                 steps.append({"title": "Auto-fix paused for Human Lock", "status": "warn"})
 
@@ -282,7 +308,6 @@ def handle_chat_turn(
     snapshot = create_snapshot(project_root, label=snap_label, provider=provider_id)
     steps.append({"title": f"Saved restorable snapshot ({snapshot['id']})", "status": "done"})
 
-    # Build Creative Co-Founder reply
     lx, ly, lz = assembly.outer_envelope_mm
     after_mass = assembly.total_mass_g
     rep_dict = report.to_dict()
@@ -322,6 +347,22 @@ def handle_chat_turn(
             ]
         )
 
+    meta_payload: dict[str, Any] = {
+        "suggestions": suggestions,
+        "passed": report.passed,
+        "mass_g": after_mass,
+        "envelope_mm": [lx, ly, lz],
+        "lock_warning": lock_warning,
+    }
+    if tradeoff_card is not None:
+        meta_payload["tradeoff_card"] = tradeoff_card
+    if handoff_brief is not None:
+        meta_payload["handoff_brief"] = {
+            "from": handoff_brief["from_provider"],
+            "to": handoff_brief["to_provider"],
+            "locked_parameters": handoff_brief["locked_parameters"],
+        }
+
     assistant_msg = append_chat_message(
         project_root,
         role="assistant",
@@ -330,13 +371,7 @@ def handle_chat_turn(
         effort=effort,
         steps=steps,
         snapshot_id=snapshot["id"],
-        metadata={
-            "suggestions": suggestions,
-            "passed": report.passed,
-            "mass_g": after_mass,
-            "envelope_mm": [lx, ly, lz],
-            "lock_warning": lock_warning,
-        },
+        metadata=meta_payload,
     )
 
     return {
@@ -345,4 +380,31 @@ def handle_chat_turn(
         "snapshot": snapshot,
         "steps": steps,
         "suggestions": suggestions,
+        "handoff_brief": handoff_brief,
+        "tradeoff_card": tradeoff_card,
     }
+
+
+def stream_chat_turn(
+    project_root: Path,
+    message: str,
+    provider_id: str = "claude",
+    effort: str = "balanced",
+    attachments: list[dict[str, Any]] | None = None,
+    use_live_cli: bool = False,
+):
+    """Yield live structured SSE events while executing a Creative Co-Founder chat turn."""
+    yield {"type": "status", "message": f"Starting {provider_id.upper()} ({effort})..."}
+    turn = handle_chat_turn(
+        project_root,
+        message=message,
+        provider_id=provider_id,
+        effort=effort,
+        attachments=attachments,
+        use_live_cli=use_live_cli,
+    )
+    if turn.get("handoff_brief"):
+        yield {"type": "handoff", "brief": turn["handoff_brief"]}
+    for st in turn["steps"]:
+        yield {"type": "step", "step": st}
+    yield {"type": "done", "turn": turn}

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import re
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import __version__
@@ -185,10 +186,25 @@ def create_app(project_root: Path) -> FastAPI:
             template=str(proj.get("template", "smart-enclosure")),
         )
 
-    app = FastAPI(title="Tvashter Studio Daemon", version=__version__)
+    from .watcher import WorkspaceWatcher
 
     def _root() -> Path:
         return state["active_root"]
+
+    watcher = WorkspaceWatcher(
+        get_root=_root,
+        on_change=lambda files: hub.notify("fs_changed", {"files": files, "project_root": str(_root())}),
+    )
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        watcher.start()
+        try:
+            yield
+        finally:
+            await watcher.stop()
+
+    app = FastAPI(title="Tvashter Studio Daemon", version=__version__, lifespan=_lifespan)
 
     def _full_snapshot(do_render: bool = True) -> dict[str, Any]:
         root = _root()
@@ -320,6 +336,66 @@ def create_app(project_root: Path) -> FastAPI:
         snap = _full_snapshot(do_render=False)
         hub.notify("chat", {"snapshot_id": turn["snapshot"]["id"]})
         return {"turn": turn, "state": snap}
+
+    @app.post("/api/chat/stream")
+    def api_send_chat_stream(req: ChatSendRequest) -> StreamingResponse:
+        if not req.message.strip():
+            raise HTTPException(status_code=400, detail="Message cannot be empty.")
+        from .agents.cofounder import stream_chat_turn
+
+        def _gen():
+            for ev in stream_chat_turn(
+                _root(),
+                message=req.message.strip(),
+                provider_id=req.provider,
+                effort=req.effort,
+                attachments=req.attachments,
+                use_live_cli=req.use_live_cli,
+            ):
+                if ev["type"] == "done":
+                    state_snap = _full_snapshot(do_render=False)
+                    hub.notify("chat", {"snapshot_id": ev["turn"]["snapshot"]["id"]})
+                    ev = {"type": "done", "turn": ev["turn"], "state": state_snap}
+                yield f"data: {json.dumps(ev)}\n\n"
+
+        return StreamingResponse(_gen(), media_type="text/event-stream")
+
+    @app.post("/api/concepts/explore")
+    def api_concepts_explore(payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.concepts import explore_concept_directions
+
+        brief = str(payload.get("brief", "")).strip() or "Smart connected physical device"
+        res = explore_concept_directions(_root(), brief)
+        return {"concepts": res, "state": _full_snapshot(do_render=False)}
+
+    @app.post("/api/concepts/select")
+    def api_concepts_select(payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.concepts import apply_concept_direction
+
+        res = apply_concept_direction(
+            _root(),
+            direction_id=str(payload.get("direction_id", "custom")),
+            template=str(payload.get("template", "smart-enclosure")),
+            updates=dict(payload.get("updates") or {}),
+            title=str(payload.get("title", "")),
+        )
+        snap = _full_snapshot(do_render=False)
+        hub.notify("concept_selected", {"direction_id": res["direction_id"]})
+        return {"applied": res, "state": snap}
+
+    @app.post("/api/locks/tradeoff")
+    def api_locks_tradeoff(payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.concepts import apply_lock_tradeoff_choice
+
+        res = apply_lock_tradeoff_choice(
+            _root(),
+            choice_id=str(payload.get("choice_id", "keep_locked_compact")),
+            locked_keys=list(payload.get("locked_keys") or []),
+            updates=dict(payload.get("updates") or {}),
+        )
+        snap = _full_snapshot(do_render=False)
+        hub.notify("lock_tradeoff", {"choice_id": payload.get("choice_id")})
+        return {"result": res, "state": snap}
 
     @app.get("/api/snapshots")
     def api_list_snapshots() -> dict[str, Any]:
@@ -474,13 +550,27 @@ def create_app(project_root: Path) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"providers": list_providers(project_root=_root())}
 
+    @app.post("/api/providers/{provider_id}/setup")
+    def api_provider_setup(provider_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.runner import run_provider_setup_action
+
+        action = str(payload.get("action", "status"))
+        dry_run = bool(payload.get("dry_run", False))
+        try:
+            res = run_provider_setup_action(provider_id, action=action, project_root=_root(), dry_run=dry_run)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"setup": res, "providers": list_providers(project_root=_root())}
+
     @app.get("/api/providers/handoff")
     def api_provider_handoff(from_provider: str = "claude", to_provider: str = "codex") -> dict[str, Any]:
         return {"brief": build_handoff_brief(_root(), from_provider, to_provider, recent_messages=load_chat(_root()))}
 
     @app.post("/api/audit")
     def api_audit(req: AuditRequest) -> dict[str, Any]:
-        result = run_second_opinion_audit(_root(), reviewer_provider=req.reviewer_provider)
+        from .agents.runner import run_live_second_opinion
+
+        result = run_live_second_opinion(_root(), reviewer_provider=req.reviewer_provider, use_live_cli=False)
         findings_text = "\n".join(
             f"- [{f['severity'].upper()}] {f['area']}: {f['message']}" for f in result["findings"]
         )

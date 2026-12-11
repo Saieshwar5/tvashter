@@ -378,6 +378,7 @@
       <button class="pill" data-tab="circuit">Circuit</button>
       <button class="pill" data-tab="bom">Parts &amp; Cost</button>
       <button class="pill" data-tab="checks">Checks</button>
+      <button class="pill pro-only" data-tab="org">Org &amp; Ops</button>
     </nav>
 
     <div class="right-actions">
@@ -713,6 +714,78 @@
                   <img id="thermalHeatmapImg" alt="Thermal Heatmap" style="width:100%; border-radius:8px; margin-top:6px;" />
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: ORG & OPS ADMIN DASHBOARD (v2.0) -->
+        <div class="stage-tab" id="tab-org">
+          <div class="tab-scroll">
+            <div class="row-between" style="flex-wrap:wrap;">
+              <div>
+                <h2 style="margin:0; font-size:18px;">AI Org Admin, Multi-Tenant Auth &amp; Ops Telemetry</h2>
+                <p class="muted" style="margin:4px 0 0;">Manage remote Streamable HTTP MCP (`/mcp`) tokens, approve autonomous milestone gates, inspect webhooks, and monitor `/healthz` + `/metrics`.</p>
+              </div>
+              <div class="row">
+                <span class="badge ok" id="orgHealthBadge">● Healthy</span>
+                <button class="pill" id="orgRefreshBtn">Refresh Org Ops</button>
+              </div>
+            </div>
+
+            <div class="compare-grid" style="margin-top:12px;">
+              <div class="info-card">
+                <div class="row-between">
+                  <strong>Autonomous Org Jobs &amp; Milestone Gates</strong>
+                  <button class="mini-btn primary" id="orgStartJobBtn">+ Start Job</button>
+                </div>
+                <div id="orgJobsList" class="muted" style="font-size:12px; display:flex; flex-direction:column; gap:6px; margin-top:6px;">Loading jobs...</div>
+              </div>
+
+              <div class="info-card">
+                <div class="row-between">
+                  <strong>Scoped Multi-Tenant API Tokens (SQLite PBKDF2)</strong>
+                </div>
+                <div class="row" style="margin-top:6px; flex-wrap:wrap;">
+                  <input id="orgTokNameInput" class="text-input" placeholder="Agent name (e.g. ME-Agent)" style="flex:1; min-width:110px; padding:5px 7px;" />
+                  <select id="orgTokScopeSelect" class="compact-select">
+                    <option value="read_only">read_only</option>
+                    <option value="builder" selected>builder</option>
+                    <option value="admin">admin</option>
+                  </select>
+                  <input id="orgTokTenantInput" class="text-input" placeholder="tenant_id (default)" style="width:110px; padding:5px 7px;" />
+                  <input id="orgTokProjectsInput" class="text-input" placeholder="allowed projects (comma)" style="width:140px; padding:5px 7px;" />
+                  <button class="mini-btn primary" id="orgCreateTokenBtn">Issue Token</button>
+                </div>
+                <div id="orgNewTokenSecret" style="display:none; margin-top:6px; padding:7px; border-radius:8px; background:var(--accent-soft); border:1px solid var(--accent); font-family:monospace; font-size:11.5px; word-break:break-all;"></div>
+                <div id="orgTokensList" class="muted" style="font-size:12px; display:flex; flex-direction:column; gap:4px; margin-top:6px;"></div>
+              </div>
+            </div>
+
+            <div class="compare-grid" style="margin-top:12px;">
+              <div class="info-card">
+                <div class="row-between">
+                  <strong>HMAC-SHA256 Event Webhooks</strong>
+                  <button class="mini-btn" id="orgAddWebhookBtn">+ Register Webhook</button>
+                </div>
+                <div id="orgWebhooksList" class="muted" style="font-size:12px; display:flex; flex-direction:column; gap:4px; margin-top:6px;"></div>
+              </div>
+              <div class="info-card">
+                <div class="row-between">
+                  <strong>Engine Health &amp; Native Solvers (`/healthz`)</strong>
+                  <a href="/metrics" target="_blank" style="font-size:11.5px; color:var(--accent-text);">Prometheus /metrics ↗</a>
+                </div>
+                <div id="orgSolversBox" class="muted" style="font-size:12px; margin-top:6px;">—</div>
+              </div>
+            </div>
+
+            <div class="info-card" style="margin-top:12px;">
+              <strong>Immutable Security &amp; Governance Audit Log</strong>
+              <table class="clean">
+                <thead>
+                  <tr><th>Time</th><th>Actor</th><th>Tenant</th><th>Scope</th><th>Action</th><th>Result</th><th>Detail</th></tr>
+                </thead>
+                <tbody id="orgAuditTableBody"></tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -1646,24 +1719,39 @@
   }
 
   async function loadSolverFieldToGPU(mode) {
-    const renderer = ensureWebGLRenderer();
-    if (!renderer || !renderer.ready || mode === "off") {
-      if ($("fieldLegendHud")) $("fieldLegendHud").style.display = "none";
+    const hud = $("fieldLegendHud");
+    if (mode === "off") {
+      if (hud) hud.style.display = "none";
       return;
     }
     try {
       const data = await api(`/api/sim/fields?kind=${encodeURIComponent(mode)}`);
-      const ok = renderer.uploadScalarField(data, mode);
-      const hud = $("fieldLegendHud");
-      if (hud && ok && renderer.activeFieldMeta) {
-        const m = renderer.activeFieldMeta;
+      const renderer = ensureWebGLRenderer();
+      let meta = null;
+      if (renderer && renderer.ready) {
+        const ok = renderer.uploadScalarField(data, mode);
+        if (ok && renderer.activeFieldMeta) meta = renderer.activeFieldMeta;
+      }
+      if (!meta && data && Array.isArray(data.nodes) && data.nodes.length) {
+        const key = mode === "thermal" ? "temp_c" : "vm_mpa";
+        const vals = data.nodes.map((n) => Number(n[key])).filter((v) => Number.isFinite(v));
+        if (vals.length) {
+          meta = {
+            engine: data.engine || (mode === "thermal" ? "scipy-3d-fvm-thermal" : "calculix-ccx"),
+            min: mode === "thermal" ? Math.min(...vals).toFixed(1) : "0.0",
+            max: Math.max(...vals).toFixed(2),
+            unit: mode === "thermal" ? "°C" : "MPa",
+          };
+        }
+      }
+      if (hud && meta) {
         const grad = mode === "thermal"
           ? "linear-gradient(90deg,#1a1f6b,#9e248f,#f5751f,#fcf07a)"
           : "linear-gradient(90deg,#145ceb,#0fc7a6,#f2d124,#f53829)";
         hud.style.display = "block";
-        hud.innerHTML = `<div class="row-between"><strong>${mode === "thermal" ? "3D FVM Thermal" : "CalculiX FEA"}</strong><span style="color:var(--text-dim);">${escapeHtml(m.engine)}</span></div>
+        hud.innerHTML = `<div class="row-between"><strong>${mode === "thermal" ? "3D FVM Thermal" : "CalculiX FEA"}</strong><span style="color:var(--text-dim);">${escapeHtml(meta.engine)}</span></div>
           <div style="height:8px; border-radius:4px; margin:4px 0; background:${grad};"></div>
-          <div class="row-between" style="color:var(--text-muted);"><span>${m.min} ${m.unit}</span><span>${m.max} ${m.unit}</span></div>`;
+          <div class="row-between" style="color:var(--text-muted);"><span>${meta.min} ${meta.unit}</span><span>${meta.max} ${meta.unit}</span></div>`;
       }
       draw3D();
     } catch (_e) {}
@@ -2281,6 +2369,7 @@
       document.querySelectorAll("[data-tab]").forEach(x => x.classList.toggle("active", x === b));
       document.querySelectorAll(".stage-tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + tab));
       if (tab === "3d") draw3D();
+      if (tab === "org" && typeof refreshOrgDashboard === "function") refreshOrgDashboard();
     };
   });
   document.querySelectorAll("[data-tool]").forEach(b => {
@@ -2632,8 +2721,10 @@
   };
 
   $("uiModeToggleBtn").onclick = async () => {
-    const cur = (S.data && S.data.appearance && S.data.appearance.ui_mode) || "pro";
+    const cur = document.documentElement.getAttribute("data-ui-mode") || (S.data && S.data.appearance && S.data.appearance.ui_mode) || "pro";
     const next = cur === "beginner" ? "pro" : "beginner";
+    document.documentElement.setAttribute("data-ui-mode", next);
+    $("uiModeToggleBtn").textContent = next === "beginner" ? "Mode: Beginner" : "Mode: Pro";
     S.data.appearance = await api("/api/appearance", { method: "POST", body: JSON.stringify({ ui_mode: next }) });
     applyAppearance(S.data.appearance);
     showToast(`Switched to ${next === "beginner" ? "Beginner" : "Pro CAD"} Mode`);
@@ -2710,6 +2801,128 @@
     e.preventDefault(); dropZone.classList.remove("drag-over");
     if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]);
   });
+
+  // v2.0: Org Admin & Ops Dashboard
+  async function refreshOrgDashboard() {
+    try {
+      const [jobsRes, toksRes, hooksRes, auditRes, hzRes] = await Promise.all([
+        api("/api/org/jobs"),
+        api("/api/org/tokens"),
+        api("/api/org/webhooks"),
+        api("/api/org/audit-log"),
+        api("/healthz"),
+      ]);
+      const hz = $("orgHealthBadge");
+      if (hz) hz.textContent = `● ${hzRes.status.toUpperCase()} v${hzRes.version} (${hzRes.uptime_seconds}s)`;
+      const sbox = $("orgSolversBox");
+      if (sbox) {
+        const ns = hzRes.native_solvers || {};
+        sbox.innerHTML = Object.entries(ns).map(([k, v]) => `<span class="badge ${v ? "ok" : "neutral"}" style="margin-right:4px;">${escapeHtml(k)}: ${v ? "READY" : "fallback"}</span>`).join("") +
+          `<div style="margin-top:6px;">Active project: <b>${escapeHtml(hzRes.active_project)}</b> • Collab peers: <b>${hzRes.collab_peers}</b></div>`;
+      }
+      const jbox = $("orgJobsList");
+      const jobs = jobsRes.jobs || [];
+      if (jbox) {
+        jbox.innerHTML = jobs.length ? jobs.map((j) => `
+          <div class="comment-card">
+            <div class="row-between">
+              <strong>${escapeHtml(j.id)} — ${escapeHtml(j.stage || j.status)}</strong>
+              <span class="badge ${j.status === "completed" ? "ok" : (j.status === "awaiting_approval" ? "warn" : "neutral")}">${escapeHtml(j.status)}</span>
+            </div>
+            <div>${escapeHtml(j.goal)} <span class="muted">(${escapeHtml(j.autonomy_mode)})</span></div>
+            ${j.status === "awaiting_approval" ? `<button class="mini-btn primary" data-approve-job="${escapeHtml(j.id)}">✓ Approve Milestone Gate</button>` : ""}
+          </div>
+        `).join("") : "No Org jobs yet. Click + Start Job to launch a milestone-gated engineering run.";
+        jbox.querySelectorAll("[data-approve-job]").forEach((b) => {
+          b.onclick = async () => {
+            await api(`/api/org/jobs/${b.getAttribute("data-approve-job")}/approve`, { method: "POST", body: JSON.stringify({ approver: "studio_admin" }) });
+            showToast("Milestone Gate Approved!");
+            refreshOrgDashboard();
+          };
+        });
+      }
+      const tbox = $("orgTokensList");
+      const toks = toksRes.tokens || [];
+      if (tbox) {
+        tbox.innerHTML = toks.length ? toks.map((t) => `
+          <div class="row-between" style="padding:3px 0; border-bottom:1px solid var(--border-soft);">
+            <span><b>${escapeHtml(t.name)}</b> <span class="badge neutral" style="font-size:10px;">${escapeHtml(t.scope)}</span> <span class="muted">tenant=${escapeHtml(t.tenant_id || "default")}${t.allowed_projects && t.allowed_projects.length ? " • projects=" + escapeHtml(t.allowed_projects.join(",")) : ""}</span></span>
+            ${t.revoked ? `<span class="badge fail" style="font-size:10px;">revoked</span>` : `<button class="mini-btn ghost" data-revoke-tok="${escapeHtml(t.id)}">Revoke</button>`}
+          </div>
+        `).join("") : "No API tokens issued yet.";
+        tbox.querySelectorAll("[data-revoke-tok]").forEach((b) => {
+          b.onclick = async () => {
+            await api(`/api/org/tokens/${b.getAttribute("data-revoke-tok")}/revoke`, { method: "POST" });
+            showToast("Token revoked");
+            refreshOrgDashboard();
+          };
+        });
+      }
+      const hbox = $("orgWebhooksList");
+      const hooks = hooksRes.webhooks || [];
+      if (hbox) {
+        hbox.innerHTML = hooks.length ? hooks.map((w) => `
+          <div class="row-between" style="padding:3px 0; border-bottom:1px solid var(--border-soft);">
+            <span><b>${escapeHtml(w.url)}</b> <span class="muted">(${escapeHtml((w.events || ["*"]).join(", "))})</span></span>
+            <button class="mini-btn ghost" data-del-hook="${escapeHtml(w.id)}">✕</button>
+          </div>
+        `).join("") : "No signed webhooks registered.";
+        hbox.querySelectorAll("[data-del-hook]").forEach((b) => {
+          b.onclick = async () => {
+            await api(`/api/org/webhooks/${b.getAttribute("data-del-hook")}`, { method: "DELETE" });
+            refreshOrgDashboard();
+          };
+        });
+      }
+      const tbody = $("orgAuditTableBody");
+      const events = (auditRes.events || []).slice(-25).reverse();
+      if (tbody) {
+        tbody.innerHTML = events.map((e) => `
+          <tr>
+            <td style="font-size:11px;">${escapeHtml(e.timestamp || "")}</td>
+            <td>${escapeHtml(e.actor || "")}</td>
+            <td>${escapeHtml(e.tenant_id || "default")}</td>
+            <td><span class="badge neutral" style="font-size:10px;">${escapeHtml(e.scope || "")}</span></td>
+            <td><code>${escapeHtml(e.action || "")}</code></td>
+            <td><span class="badge ${e.allowed ? "ok" : "fail"}" style="font-size:10px;">${e.allowed ? "ALLOW" : "DENY"}</span></td>
+            <td class="muted" style="font-size:11px;">${escapeHtml(e.detail || "")}</td>
+          </tr>
+        `).join("");
+      }
+    } catch (e) { showToast("Org Ops load error: " + e.message); }
+  }
+
+  $("orgRefreshBtn").onclick = () => refreshOrgDashboard();
+  $("orgStartJobBtn").onclick = async () => {
+    const goal = prompt("Engineering Job Goal:", "Build rugged waterproof smart sensor housing") || "";
+    if (!goal.trim()) return;
+    await api("/api/org/jobs", { method: "POST", body: JSON.stringify({ goal: goal.trim(), autonomy_mode: "milestone_gates" }) });
+    showToast("Org job started");
+    refreshOrgDashboard();
+  };
+  $("orgCreateTokenBtn").onclick = async () => {
+    const name = ($("orgTokNameInput").value || "Org Agent").trim();
+    const scope = $("orgTokScopeSelect").value;
+    const tenant_id = ($("orgTokTenantInput").value || "default").trim();
+    const allowed_projects = ($("orgTokProjectsInput").value || "").trim();
+    const res = await api("/api/org/tokens/create", {
+      method: "POST",
+      body: JSON.stringify({ name, scope, tenant_id, allowed_projects }),
+    });
+    const box = $("orgNewTokenSecret");
+    box.style.display = "block";
+    box.textContent = `NEW TOKEN (copy once — PBKDF2-SHA256 hashed in SQLite): ${res.token}`;
+    $("orgTokNameInput").value = "";
+    refreshOrgDashboard();
+  };
+  $("orgAddWebhookBtn").onclick = async () => {
+    const url = (prompt("Webhook URL (HTTPS or LAN):", "http://127.0.0.1:9999/tvashter-hook") || "").trim();
+    if (!url) return;
+    const secret = prompt("HMAC-SHA256 signing secret:", "tvashter_secret") || "tvashter_secret";
+    await api("/api/org/webhooks", { method: "POST", body: JSON.stringify({ url, secret }) });
+    showToast("Signed webhook registered");
+    refreshOrgDashboard();
+  };
 
   // Live WebSocket events + Real-Time Collab Presence
   function connectWS() {

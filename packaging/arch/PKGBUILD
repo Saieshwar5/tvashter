@@ -1,6 +1,6 @@
 # Maintainer: Tvashter Contributors <https://github.com/Saieshwar5/tvashter>
 pkgname=tvashter
-pkgver=1.5.0
+pkgver=2.0.0
 pkgrel=1
 pkgdesc="Local-first AI-native Physical Product Engineering Studio (CAD, ECAD, Physics Sim & AI Org MCP)"
 arch=('any')

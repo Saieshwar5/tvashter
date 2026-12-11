@@ -1,6 +1,6 @@
 [package]
 name = "tvashter-desktop"
-version = "1.0.0"
+version = "2.0.0"
 description = "Tvashter Physical Product Studio Native Linux Desktop Shell"
 edition = "2021"
 

@@ -582,16 +582,26 @@
         <!-- TAB: PARTS & COST -->
         <div class="stage-tab" id="tab-bom">
           <div class="tab-scroll">
-            <div class="row-between">
+            <div class="row-between" style="flex-wrap:wrap;">
               <div>
-                <h2 style="margin:0; font-size:18px;">Parts &amp; Estimated Mass</h2>
-                <p class="muted" style="margin:4px 0 0;">Every solid part compiled from your parametric workspace.</p>
+                <h2 style="margin:0; font-size:18px;">Parts &amp; Multi-Tier Costed BOM</h2>
+                <p class="muted" style="margin:4px 0 0;">Live unit pricing across Qty 1 / 10 / 100 / 1000 + InvenTree export.</p>
               </div>
-              <span class="badge neutral" id="bomSummaryBadge">—</span>
+              <div class="row">
+                <select id="bomPresetSelect" class="compact-select">
+                  <option value="DEFAULT_FDM">Local FDM</option>
+                  <option value="JLCPCB_SLA">JLCPCB SLA</option>
+                  <option value="JLCPCB_MJF" selected>JLCPCB MJF</option>
+                  <option value="PCBWAY_FDM">PCBWay FDM</option>
+                  <option value="XOMETRY_CNC_3AXIS">Xometry CNC</option>
+                </select>
+                <span class="badge neutral" id="bomSummaryBadge">—</span>
+              </div>
             </div>
+            <div class="card-grid" id="bomTierCards"></div>
             <table class="clean">
               <thead>
-                <tr><th>Part</th><th>Category</th><th>Dimensions</th><th>Mass</th><th>Material</th></tr>
+                <tr><th>Item</th><th>SKU</th><th>Mass</th><th>Qty 1</th><th>Qty 100</th></tr>
               </thead>
               <tbody id="bomTableBody"></tbody>
             </table>
@@ -601,14 +611,31 @@
         <!-- TAB: CHECKS -->
         <div class="stage-tab" id="tab-checks">
           <div class="tab-scroll">
-            <div class="row-between">
+            <div class="row-between" style="flex-wrap:wrap;">
               <div>
-                <h2 style="margin:0; font-size:18px;">Hardware CI Verification</h2>
-                <p class="muted" style="margin:4px 0 0;">Deterministic collisions, wall strength, envelope, mass, and port alignment.</p>
+                <h2 style="margin:0; font-size:18px;">Hardware CI &amp; Physics Simulations</h2>
+                <p class="muted" style="margin:4px 0 0;">Collisions, DFM overhangs, structural FEA stress, thermal comfort, and center-of-mass stability.</p>
               </div>
-              <button class="pill primary" id="recheckBtn">Re-Run Checks</button>
+              <div class="row">
+                <button class="pill" id="runSimBtn">Run Physics Sim</button>
+                <button class="pill" id="renderStudioBtn">Studio Render</button>
+                <button class="pill primary" id="recheckBtn">Re-Run Checks</button>
+              </div>
             </div>
             <div class="card-grid" id="checksGrid"></div>
+            <div class="card-grid" id="simCardsGrid"></div>
+            <div id="simHeatmapWrap" style="margin-top:12px; display:none;">
+              <div class="compare-grid">
+                <div class="info-card">
+                  <strong>Structural Stress Heatmap</strong>
+                  <img id="stressHeatmapImg" alt="Structural Stress Heatmap" style="width:100%; border-radius:8px; margin-top:6px;" />
+                </div>
+                <div class="info-card">
+                  <strong>Enclosure Thermal Heatmap</strong>
+                  <img id="thermalHeatmapImg" alt="Thermal Heatmap" style="width:100%; border-radius:8px; margin-top:6px;" />
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </main>
@@ -1082,22 +1109,64 @@
     } catch (_) {}
   }
 
-  function renderBomTab() {
+  async function renderBomTab() {
     const body = $("bomTableBody");
-    body.innerHTML = "";
-    const parts = (S.data && S.data.assembly && S.data.assembly.parts) || [];
-    $("bomSummaryBadge").textContent = `${parts.length} parts • ${S.data.assembly ? S.data.assembly.total_mass_g : 0} g total`;
-    for (const p of parts) {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td><span class="swatch-dot" style="display:inline-block;margin-right:6px;background:${p.color_hex}"></span>${escapeHtml(p.label)}</td>
-        <td>${escapeHtml(p.category)}</td>
-        <td>${fmtLen(p.size_mm[0])} × ${fmtLen(p.size_mm[1])} × ${fmtLen(p.size_mm[2])}</td>
-        <td>${p.mass_g} g</td>
-        <td>${escapeHtml(p.material_name || "Default")}</td>
-      `;
-      body.appendChild(tr);
+    const tierBox = $("bomTierCards");
+    const preset = $("bomPresetSelect") ? $("bomPresetSelect").value : "JLCPCB_MJF";
+    if (!renderBomTab._bound && $("bomPresetSelect")) {
+      renderBomTab._bound = true;
+      $("bomPresetSelect").onchange = () => renderBomTab();
     }
+    try {
+      const bom = await api(`/api/bom?preset=${encodeURIComponent(preset)}`);
+      const t = bom.tiers || {};
+      $("bomSummaryBadge").textContent = `${bom.item_count} items • ${bom.total_mass_g} g`;
+      tierBox.innerHTML = [
+        ["Prototype (Qty 1)", t.qty_1_unit_usd],
+        ["Small Batch (Qty 10)", t.qty_10_unit_usd],
+        ["Pilot Run (Qty 100)", t.qty_100_unit_usd],
+        ["Production (Qty 1000)", t.qty_1000_unit_usd],
+      ].map(([lbl, price]) => `
+        <div class="info-card">
+          <span class="muted" style="font-size:11.5px;">${lbl}</span>
+          <strong style="font-size:18px;">$${Number(price || 0).toFixed(2)} <span class="muted" style="font-size:11px;font-weight:400;">/ unit</span></strong>
+        </div>
+      `).join("");
+      body.innerHTML = "";
+      for (const it of (bom.items || [])) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${escapeHtml(it.name)}</td>
+          <td><code>${escapeHtml(it.sku)}</code></td>
+          <td>${it.mass_g} g</td>
+          <td>$${Number(it.unit_cost_q1_usd).toFixed(2)}</td>
+          <td>$${Number(it.unit_cost_q100_usd).toFixed(2)}</td>
+        `;
+        body.appendChild(tr);
+      }
+    } catch (_) {}
+  }
+
+  async function runPhysicsSimUI() {
+    try {
+      const sim = await api("/api/sim/run");
+      const grid = $("simCardsGrid");
+      const cards = [
+        ["Structural FEA", sim.structural],
+        ["Thermal Network", sim.thermal],
+        ["CoM & Kinematics", sim.kinematics],
+      ];
+      grid.innerHTML = cards.map(([title, obj]) => `
+        <div class="info-card">
+          <div class="row-between"><strong>${title}</strong><span class="badge ${obj && obj.passed ? "ok" : "fail"}">${obj && obj.passed ? "PASS" : "WARN"}</span></div>
+          <div class="muted" style="font-size:12px;">${escapeHtml(obj ? obj.summary : "")}</div>
+        </div>
+      `).join("");
+      const ts = Date.now();
+      $("stressHeatmapImg").src = `/api/renders/stress_heatmap.png?t=${ts}`;
+      $("thermalHeatmapImg").src = `/api/renders/thermal_heatmap.png?t=${ts}`;
+      $("simHeatmapWrap").style.display = "block";
+    } catch (e) { showToast("Simulation error: " + e.message); }
   }
 
   function renderChecksTab() {
@@ -1113,6 +1182,14 @@
         <div class="muted" style="font-size:12px;">${escapeHtml(ch.summary)}</div>
       `;
       grid.appendChild(card);
+    }
+    if (!renderChecksTab._bound) {
+      renderChecksTab._bound = true;
+      $("runSimBtn").onclick = () => { showToast("Running Structural, Thermal & Kinematics simulations..."); runPhysicsSimUI(); };
+      $("renderStudioBtn").onclick = async () => {
+        const res = await api("/api/renders/studio", { method: "POST" });
+        showToast(`Rendered ${res.hero_png} (${res.engine})`);
+      };
     }
   }
 

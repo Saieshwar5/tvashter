@@ -637,17 +637,80 @@ def create_app(project_root: Path) -> FastAPI:
         hub.notify("firmware_generated", {"pin_map": res["pin_map_h"]})
         return res
 
+    # ---------------- Physics Sim, Costed Multi-Tier BOM, Caliper Calibration & Studio Renders ----------------
+    @app.get("/api/sim/run")
+    def api_sim_run(load_n: float = 25.0, drop_height_m: float = 1.2, ambient_c: float = 25.0) -> dict[str, Any]:
+        from .sim import run_kinematics_sim, run_structural_sim, run_thermal_sim
+
+        root = _root()
+        assembly = build_assembly(root)
+        structural = run_structural_sim(assembly, root, load_n=load_n, drop_height_m=drop_height_m)
+        thermal = run_thermal_sim(assembly, root, ambient_c=ambient_c)
+        kinematics = run_kinematics_sim(assembly)
+        return {
+            "passed": structural["passed"] and thermal["passed"] and kinematics["passed"],
+            "structural": structural,
+            "thermal": thermal,
+            "kinematics": kinematics,
+        }
+
+    @app.get("/api/bom")
+    def api_bom(preset: str = "JLCPCB_MJF") -> dict[str, Any]:
+        from .bom import generate_bom
+
+        root = _root()
+        assembly = build_assembly(root)
+        return generate_bom(assembly, root, fab_preset=preset)
+
+    @app.post("/api/calibrate")
+    def api_calibrate(payload: dict[str, Any]) -> dict[str, Any]:
+        from .bom import calibrate_workshop
+
+        try:
+            return calibrate_workshop(
+                _root(),
+                target_hole_mm=float(payload["target_hole_mm"]),
+                measured_hole_mm=float(payload["measured_hole_mm"]),
+                target_outer_mm=float(payload.get("target_outer_mm", 20.0)),
+                measured_outer_mm=float(payload.get("measured_outer_mm", 20.0)),
+                printer_name=payload.get("printer_name"),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/renders/studio")
+    def api_render_studio() -> dict[str, Any]:
+        from .sim import render_studio_showcase
+
+        root = _root()
+        assembly = build_assembly(root)
+        export_assembly(assembly, root)
+        return render_studio_showcase(assembly, root)
+
     # ---------------- Renders & Exports ----------------
     @app.get("/api/renders/{view_name}.png")
     def api_render_png(view_name: str) -> FileResponse:
-        if view_name not in ("iso", "cutaway", "front", "top"):
+        if view_name not in ("iso", "cutaway", "front", "top", "stress_heatmap", "thermal_heatmap", "studio_hero"):
             raise HTTPException(status_code=404, detail="Unknown view")
         root = _root()
         png_path = root / ".tvashter" / "renders" / f"{view_name}.png"
         if not png_path.exists():
             assembly = build_assembly(root)
-            report = verify_assembly(assembly, root)
-            render_views(assembly, root, report=report, views=[view_name])
+            if view_name == "stress_heatmap":
+                from .sim import run_structural_sim
+
+                run_structural_sim(assembly, root)
+            elif view_name == "thermal_heatmap":
+                from .sim import run_thermal_sim
+
+                run_thermal_sim(assembly, root)
+            elif view_name == "studio_hero":
+                from .sim import render_studio_showcase
+
+                render_studio_showcase(assembly, root)
+            else:
+                report = verify_assembly(assembly, root)
+                render_views(assembly, root, report=report, views=[view_name])
         return FileResponse(png_path, media_type="image/png")
 
     @app.get("/api/export/{fmt}")

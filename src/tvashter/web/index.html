@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tvashter — Local Physical Product Studio</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --card: #1e293b;
+      --border: #334155;
+      --fg: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --success: #22c55e;
+      --error: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 14px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+    .pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }
+    .pill.pass { color: var(--success); border-color: var(--success); }
+    .pill.fail { color: var(--error); border-color: var(--error); }
+    .btn {
+      background: var(--card);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover { border-color: var(--primary); }
+    .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .layout {
+      display: grid;
+      grid-template-columns: 310px 1fr 340px;
+      min-height: calc(100vh - 56px);
+    }
+    @media (max-width: 1080px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    aside, main { padding: 14px; }
+    aside { background: var(--panel); border-right: 1px solid var(--border); overflow-y: auto; }
+    aside.right { border-right: none; border-left: 1px solid var(--border); }
+    h2 {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 10px 0;
+    }
+    .section { margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+    .param-row { margin-bottom: 12px; }
+    .param-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; margin-bottom: 4px; gap: 6px; }
+    .param-val { font-family: monospace; color: var(--primary); }
+    input[type="range"], select, input[type="text"] {
+      width: 100%;
+      background: var(--card);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+    input[type="range"] { padding: 0; border: none; accent-color: var(--primary); }
+    .lock-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 2px 6px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .lock-btn.locked { border-color: var(--warn); color: var(--warn); }
+    .viewport-wrap {
+      position: relative;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      height: 410px;
+    }
+    canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+    .overlay-badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(17, 24, 39, 0.9);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .checks-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .check-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      font-size: 12px;
+    }
+    .check-card.PASS { border-color: rgba(34, 197, 94, 0.5); }
+    .check-card.FAIL { border-color: var(--error); background: rgba(239, 68, 68, 0.08); }
+    .renders-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .renders-grid img {
+      width: 100%;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      display: block;
+    }
+    .pin-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 8px;
+      font-size: 12px;
+    }
+    .cmd-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      font-family: monospace;
+      font-size: 12px;
+      color: #93c5fd;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .part-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .chip {
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--fg);
+      cursor: pointer;
+    }
+    .chip.active { border-color: var(--primary); color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>Tvashter Studio</span>
+      <span id="project-name" style="color: var(--muted); font-weight: 500;">Loading...</span>
+      <span id="ci-pill" class="pill">Checking...</span>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button class="btn" onclick="refreshAll()">Refresh &amp; Rebuild</button>
+      <a class="btn" href="/api/export/glb" download>Export .GLB</a>
+      <a class="btn primary" href="/api/export/stl" download>Export .STL (3D Print)</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- LEFT: Live Parameter Sliders + Human Locks -->
+    <aside>
+      <div class="section">
+        <h2>Shared Parameters (params.yaml)</h2>
+        <p style="font-size:12px; color:var(--muted); margin:0 0 10px 0;">
+          Drag sliders directly, or click Lock to stop AI CLIs from changing that dimension.
+        </p>
+        <div id="params-container"></div>
+      </div>
+
+      <div class="section" style="border-bottom:none;">
+        <h2>3D Cutaway View</h2>
+        <div class="param-head">
+          <span>Lift Top Lid &amp; Peek Inside</span>
+          <span id="cutaway-val" class="param-val">50%</span>
+        </div>
+        <input id="cutaway-slider" type="range" min="0" max="100" value="50" oninput="onCutawayChange()" />
+      </div>
+    </aside>
+
+    <!-- CENTER: Live 3D Assembly + Hardware CI + Agent Renders -->
+    <main>
+      <div class="viewport-wrap">
+        <canvas id="canvas3d"></canvas>
+        <div class="overlay-badge">
+          Drag to rotate &bull; Selected: <strong id="sel-part" style="color:var(--fg);">battery_cell</strong>
+        </div>
+      </div>
+
+      <div style="margin-top:14px;">
+        <h2>Hardware CI — Deterministic Physical Checks</h2>
+        <div id="checks-grid" class="checks-grid"></div>
+      </div>
+
+      <div style="margin-top:16px;">
+        <h2>Agent Eyes — Auto-Rendered Inspection PNGs (.tvashter/renders/)</h2>
+        <div id="renders-grid" class="renders-grid"></div>
+      </div>
+    </main>
+
+    <!-- RIGHT: Spatial Pins + Multi-CLI Agent Dock -->
+    <aside class="right">
+      <div class="section">
+        <h2>Drop a Spatial 3D Pin</h2>
+        <div id="part-chips" class="part-chips"></div>
+        <input id="pin-note" type="text" placeholder="e.g. Swap to bigger battery without hitting lid..." style="margin-bottom:8px;" />
+        <button class="btn primary" style="width:100%;" onclick="addPin()">Pin Comment to Selected Part</button>
+      </div>
+
+      <div class="section">
+        <h2>Open Spatial Pins</h2>
+        <div id="pins-list"></div>
+      </div>
+
+      <div class="section" style="border-bottom:none;">
+        <h2>Connected AI CLIs (Shared MCP)</h2>
+        <div id="cli-badges" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;"></div>
+        <p style="font-size:12px; color:var(--muted); margin:0 0 8px 0;">
+          Run any CLI in your project folder — all three share the exact same <code>tvashter_*</code> MCP tools:
+        </p>
+        <div id="cli-prompt" class="cmd-box"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    let snapshot = null;
+    let selectedPartId = 'battery_cell';
+    let cutawayPct = 50;
+    let yaw = -0.68;
+    let pitch = 0.48;
+    let dragging = false;
+    let lastX = 0, lastY = 0;
+
+    const canvas = document.getElementById('canvas3d');
+    const ctx = canvas.getContext('2d');
+
+    async function fetchStatus() {
+      const res = await fetch('/api/status');
+      snapshot = await res.json();
+      renderUI();
+      draw3D();
+    }
+
+    async function refreshAll() {
+      const res = await fetch('/api/build', { method: 'POST' });
+      snapshot = await res.json();
+      renderUI();
+      draw3D();
+    }
+
+    async function updateParam(key, value) {
+      const res = await fetch('/api/params', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates: { [key]: value }, actor: 'human' })
+      });
+      if (res.ok) {
+        snapshot = await res.json();
+        renderUI();
+        draw3D();
+      }
+    }
+
+    async function toggleLock(key, currentLocked) {
+      const res = await fetch('/api/params/lock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, locked: !currentLocked })
+      });
+      if (res.ok) {
+        snapshot = await res.json();
+        renderUI();
+      }
+    }
+
+    async function addPin() {
+      const input = document.getElementById('pin-note');
+      const note = input.value.trim();
+      if (!note || !snapshot) return;
+      const part = snapshot.assembly.parts.find(p => p.part_id === selectedPartId);
+      const res = await fetch('/api/pins', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          part_id: selectedPartId,
+          note,
+          point_mm: part ? part.center_mm : [0, 0, 0],
+          semantic_tag: part ? part.semantic_tag : selectedPartId,
+          source_file: part ? part.source_file : 'mech/assembly.py'
+        })
+      });
+      if (res.ok) {
+        input.value = '';
+        await fetchStatus();
+      }
+    }
+
+    async function resolvePinUI(pinId) {
+      await fetch(`/api/pins/${pinId}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resolution_note: 'Resolved in Studio UI' })
+      });
+      await fetchStatus();
+    }
+
+    function onCutawayChange() {
+      cutawayPct = parseInt(document.getElementById('cutaway-slider').value, 10);
+      document.getElementById('cutaway-val').textContent = cutawayPct + '%';
+      draw3D();
+    }
+
+    function selectPart(pid) {
+      selectedPartId = pid;
+      document.getElementById('sel-part').textContent = pid;
+      renderPartChips();
+      draw3D();
+    }
+
+    function renderPartChips() {
+      if (!snapshot) return;
+      const wrap = document.getElementById('part-chips');
+      wrap.innerHTML = snapshot.assembly.parts.map(p =>
+        `<button class="chip ${p.part_id === selectedPartId ? 'active' : ''}" onclick="selectPart('${p.part_id}')">${p.part_id}</button>`
+      ).join('');
+    }
+
+    function renderUI() {
+      if (!snapshot) return;
+      document.getElementById('project-name').textContent = '/ ' + snapshot.project_name;
+      const pill = document.getElementById('ci-pill');
+      const v = snapshot.verification;
+      pill.className = 'pill ' + (v.passed ? 'pass' : 'fail');
+      pill.textContent = v.passed
+        ? `ALL CHECKS PASS (${v.total_mass_g}g | ~${v.estimated_print_minutes}m print)`
+        : `${v.fail_count} CHECK(S) FAILED`;
+
+      // Parameters
+      const pWrap = document.getElementById('params-container');
+      pWrap.innerHTML = Object.entries(snapshot.parameters).map(([key, spec]) => {
+        const locked = Boolean(spec.locked_by_human);
+        const label = spec.label || key;
+        const unit = spec.unit ? ' ' + spec.unit : '';
+        let control = '';
+        if (Array.isArray(spec.options)) {
+          control = `<select onchange="updateParam('${key}', this.value)">
+            ${spec.options.map(o => `<option value="${o}" ${o === spec.value ? 'selected' : ''}>${o}</option>`).join('')}
+          </select>`;
+        } else {
+          control = `<input type="range" min="${spec.min ?? 0}" max="${spec.max ?? 100}" step="${spec.step ?? 0.5}" value="${spec.value}"
+            onchange="updateParam('${key}', parseFloat(this.value))" />`;
+        }
+        return `<div class="param-row">
+          <div class="param-head">
+            <span>${label}</span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <span class="param-val">${spec.value}${unit}</span>
+              <button class="lock-btn ${locked ? 'locked' : ''}" onclick="toggleLock('${key}', ${locked})">
+                ${locked ? 'Locked' : 'Unlock'}
+              </button>
+            </div>
+          </div>
+          ${control}
+        </div>`;
+      }).join('');
+
+      // Checks
+      document.getElementById('checks-grid').innerHTML = v.checks.map(c => `
+        <div class="check-card ${c.status}">
+          <div style="display:flex; justify-content:space-between; font-weight:700; margin-bottom:4px;">
+            <span>${c.name}</span>
+            <span style="color:${c.status === 'PASS' ? 'var(--success)' : 'var(--error)'};">${c.status}</span>
+          </div>
+          <div style="color:var(--muted);">${c.summary}</div>
+        </div>
+      `).join('');
+
+      // Renders
+      const ts = Date.now();
+      document.getElementById('renders-grid').innerHTML = ['iso', 'cutaway', 'front', 'top'].map(name => `
+        <img src="/api/renders/${name}.png?t=${ts}" alt="${name} render" />
+      `).join('');
+
+      // Part chips
+      renderPartChips();
+
+      // Pins
+      const pinsWrap = document.getElementById('pins-list');
+      if (!snapshot.pins.length) {
+        pinsWrap.innerHTML = `<div style="font-size:12px; color:var(--muted);">No open pins. Click a part above and leave a note for Claude, Codex, or Antigravity!</div>`;
+      } else {
+        pinsWrap.innerHTML = snapshot.pins.map(pin => `
+          <div class="pin-card">
+            <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+              <strong>${pin.id} &bull; ${pin.part_id}</strong>
+              <button class="btn" style="padding:2px 6px;" onclick="resolvePinUI('${pin.id}')">Resolve</button>
+            </div>
+            <div style="color:var(--muted);">${pin.note}</div>
+          </div>
+        `).join('');
+      }
+
+      // Agent CLI status
+      const ac = snapshot.agent_configs || {};
+      document.getElementById('cli-badges').innerHTML = [
+        ['Claude CLI', ac.claude],
+        ['Codex CLI', ac.codex],
+        ['Antigravity CLI', ac.antigravity]
+      ].map(([name, ok]) => `<span class="pill ${ok ? 'pass' : ''}">${name}: ${ok ? 'Wired' : 'Run sync'}</span>`).join('');
+
+      const latestPin = snapshot.pins[0];
+      document.getElementById('cli-prompt').textContent = latestPin
+        ? `# Run in Claude / Codex / Antigravity CLI:\nCheck tvashter_get_pins() and resolve ${latestPin.id} (${latestPin.part_id}), then run tvashter_verify() and inspect .tvashter/renders/cutaway.png.`
+        : `# Run in Claude / Codex / Antigravity CLI:\nInspect tvashter_status() and tvashter_verify(), fix any failing checks without touching locked parameters, and render updated PNGs.`;
+    }
+
+    function projectPt(x, y, z, cx, cy, scale) {
+      const cyw = Math.cos(yaw), syw = Math.sin(yaw);
+      const x1 = x * cyw - y * syw;
+      const y1 = x * syw + y * cyw;
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const z2 = z * cp - y1 * sp;
+      const depth = z * sp + y1 * cp;
+      return { x: cx + x1 * scale, y: cy - z2 * scale, depth };
+    }
+
+    function draw3D() {
+      if (!snapshot) return;
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const W = rect.width, H = rect.height;
+      ctx.clearRect(0, 0, W, H);
+
+      // Grid
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.35)';
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx < W; gx += 32) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
+      for (let gy = 0; gy < H; gy += 32) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+
+      const env = snapshot.assembly.outer_envelope_mm;
+      const maxDim = Math.max(env.length_x, env.depth_y, env.height_z, 40);
+      const scale = Math.min(W, H) / (maxDim * 1.8);
+      const cx = W / 2, cy = H / 2 + 16;
+      const zMid = env.height_z / 2;
+      const colliding = new Set(snapshot.verification.colliding_part_ids || []);
+
+      const faces = [];
+      for (const p of snapshot.assembly.parts) {
+        if (cutawayPct > 25 && p.part_id === 'wall_front') continue;
+        const lift = p.cutaway_lift ? (cutawayPct / 100) * 26 : 0;
+        const layer = p.part_id === 'enclosure_base' ? 0 : ((p.cutaway_lift && cutawayPct > 20) ? 2 : 1);
+        const [x0, y0, rawZ0] = p.bounds_min_mm;
+        const [x1, y1, rawZ1] = p.bounds_max_mm;
+        const z0 = rawZ0 - zMid + lift;
+        const z1 = rawZ1 - zMid + lift;
+
+        const isHit = colliding.has(p.part_id);
+        const isSel = p.part_id === selectedPartId;
+        const fill = isHit ? '#ef4444' : p.color_hex;
+        const alpha = (p.cutaway_lift && cutawayPct > 20) ? 0.42 : 0.9;
+        const stroke = isSel ? '#60a5fa' : (isHit ? '#fecaca' : '#e2e8f0');
+
+        const quads = [
+          [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]],
+          [[x0,y1,z0],[x1,y1,z0],[x1,y0,z0],[x0,y0,z0]],
+          [[x0,y1,z0],[x0,y1,z1],[x1,y1,z1],[x1,y1,z0]],
+          [[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],[x0,y0,z0]],
+          [[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]],
+          [[x0,y1,z0],[x0,y0,z0],[x0,y0,z1],[x0,y1,z1]],
+        ];
+
+        for (const q of quads) {
+          const pts = q.map(([vx, vy, vz]) => projectPt(vx, vy, vz, cx, cy, scale));
+          const avgD = pts.reduce((a, b) => a + b.depth, 0) / 4;
+          faces.push({ layer, avgD, pts, fill, alpha, stroke, lw: isSel ? 2.2 : 1.0 });
+        }
+      }
+
+      faces.sort((a, b) => (a.layer - b.layer) || (a.avgD - b.avgD));
+      for (const f of faces) {
+        ctx.beginPath();
+        ctx.moveTo(f.pts[0].x, f.pts[0].y);
+        for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i].x, f.pts[i].y);
+        ctx.closePath();
+        ctx.globalAlpha = f.alpha;
+        ctx.fillStyle = f.fill;
+        ctx.fill();
+        ctx.globalAlpha = 0.95;
+        ctx.strokeStyle = f.stroke;
+        ctx.lineWidth = f.lw;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    canvas.addEventListener('pointerdown', e => {
+      dragging = true; lastX = e.clientX; lastY = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      yaw += (e.clientX - lastX) * 0.012;
+      pitch = Math.max(-1.3, Math.min(1.4, pitch + (e.clientY - lastY) * 0.012));
+      lastX = e.clientX; lastY = e.clientY;
+      draw3D();
+    });
+    canvas.addEventListener('pointerup', () => { dragging = false; });
+    window.addEventListener('resize', draw3D);
+
+    fetchStatus();
+  </script>
+</body>
+</html>

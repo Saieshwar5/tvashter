@@ -580,6 +580,63 @@ def create_app(project_root: Path) -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    # ---------------- ECAD Block Map, KiCad/JLCPCB Pack, Datasheets, Power & Firmware ----------------
+    @app.get("/api/ecad/status")
+    def api_ecad_status() -> dict[str, Any]:
+        from .ecad import (
+            analyze_power_budget,
+            ensure_block_diagram,
+            render_wiring_guide,
+            verify_electronics,
+        )
+
+        root = _root()
+        diagram = ensure_block_diagram(root)
+        return {
+            "diagram": diagram.get("ecad", {}),
+            "wiring_guide": render_wiring_guide(diagram),
+            "verification": verify_electronics(root),
+            "power": analyze_power_budget(root),
+        }
+
+    @app.post("/api/ecad/mode")
+    def api_ecad_mode(payload: dict[str, Any]) -> dict[str, Any]:
+        from .ecad import set_ecad_mode
+
+        mode = str(payload.get("mode", "fast_prototype"))
+        try:
+            doc = set_ecad_mode(_root(), mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        hub.notify("ecad_mode", {"mode": mode})
+        return {"mode": doc["ecad"]["mode"]}
+
+    @app.post("/api/ecad/build")
+    def api_ecad_build() -> dict[str, Any]:
+        from .ecad import build_kicad_and_fab_pack
+
+        res = build_kicad_and_fab_pack(_root())
+        hub.notify("ecad_built", {"passed": res["verification"]["passed"]})
+        return res
+
+    @app.get("/api/ecad/datasheets")
+    def api_ecad_datasheets(q: str = "", reindex: bool = False) -> dict[str, Any]:
+        from .ecad import index_datasheets, search_datasheets
+
+        root = _root()
+        if reindex:
+            index_datasheets(root)
+        hits = search_datasheets(root, query=q)
+        return {"count": len(hits), "results": hits}
+
+    @app.post("/api/ecad/firmware")
+    def api_ecad_firmware() -> dict[str, Any]:
+        from .ecad import generate_firmware
+
+        res = generate_firmware(_root())
+        hub.notify("firmware_generated", {"pin_map": res["pin_map_h"]})
+        return res
+
     # ---------------- Renders & Exports ----------------
     @app.get("/api/renders/{view_name}.png")
     def api_render_png(view_name: str) -> FileResponse:

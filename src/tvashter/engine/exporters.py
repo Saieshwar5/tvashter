@@ -314,19 +314,26 @@ def write_step(assembly: Assembly, out_path: Path) -> Path:
 
 
 def export_assembly(assembly: Assembly, project_root: Path) -> dict[str, str]:
-    """Export GLB, printable STL, ISO AP214 STEP, and semantic metadata into .tvashter/build/."""
+    """Export GLB, printable STL, OPC 3MF, ISO AP214 STEP, build123d script, and semantic metadata into .tvashter/build/."""
+    from .brep import compile_build123d_step, write_3mf
+
     build_dir = project_root / ".tvashter" / "build"
     build_dir.mkdir(parents=True, exist_ok=True)
 
     glb_path = write_glb(assembly, build_dir / "assembly.glb")
     stl_path = write_enclosure_stl(assembly, build_dir / "enclosure.stl")
-    step_path = write_step(assembly, build_dir / "assembly.step")
+    threemf_path = write_3mf(assembly, build_dir / "assembly.3mf")
+    step_target = build_dir / "assembly.step"
+    b3d_info = compile_build123d_step(assembly, project_root, step_target)
+    step_path = step_target if b3d_info.get("exported_occt") else write_step(assembly, step_target)
     meta_path = build_dir / "assembly.meta.json"
     meta_path.write_text(json.dumps(assembly.to_meta_dict(), indent=2) + "\n", encoding="utf-8")
 
     return {
         "glb": str(glb_path.relative_to(project_root)),
         "stl": str(stl_path.relative_to(project_root)),
+        "3mf": str(threemf_path.relative_to(project_root)),
         "step": str(step_path.relative_to(project_root)),
+        "build123d_script": str(b3d_info["script_path"]),
         "meta": str(meta_path.relative_to(project_root)),
     }

@@ -865,6 +865,18 @@ def create_app(project_root: Path) -> FastAPI:
             path = root / ".tvashter" / "build" / "enclosure.stl"
             media = "model/stl"
             filename = "enclosure.stl"
+        elif fmt == "3mf":
+            path = root / ".tvashter" / "build" / "assembly.3mf"
+            media = "model/3mf"
+            filename = "assembly.3mf"
+        elif fmt == "gcode":
+            path = root / ".tvashter" / "build" / "enclosure.gcode"
+            media = "text/plain"
+            filename = "enclosure.gcode"
+            if not path.exists():
+                from .engine.slicer import slice_assembly
+
+                slice_assembly(build_assembly(root), root)
         elif fmt == "step":
             path = root / ".tvashter" / "build" / "assembly.step"
             media = "application/step"
@@ -875,6 +887,50 @@ def create_app(project_root: Path) -> FastAPI:
             assembly = build_assembly(root)
             export_assembly(assembly, root)
         return FileResponse(path, media_type=media, filename=filename)
+
+    @app.post("/api/slice")
+    def api_slice(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .engine.slicer import slice_assembly
+
+        body = payload or {}
+        root = _root()
+        assembly = build_assembly(root)
+        res = slice_assembly(
+            assembly,
+            root,
+            layer_height_mm=float(body.get("layer_height_mm", 0.2)),
+            infill_pct=int(body.get("infill_pct", 20)),
+            nozzle_mm=float(body.get("nozzle_mm", 0.4)),
+            wall_loops=int(body.get("wall_loops", 3)),
+            material=str(body.get("material", "PETG")),
+            use_native_cli=bool(body.get("use_native_cli", True)),
+        )
+        hub.notify("sliced", {"minutes": res["estimated_print_minutes"], "grams": res["filament_grams"]})
+        return res
+
+    @app.get("/api/brep/features")
+    def api_list_brep_features() -> dict[str, Any]:
+        from .engine.brep import list_brep_features
+
+        return {"features": list_brep_features(_root())}
+
+    @app.post("/api/brep/features")
+    def api_add_brep_feature(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.brep import add_brep_feature
+
+        try:
+            feat = add_brep_feature(
+                _root(),
+                kind=str(payload["kind"]),
+                part_id=str(payload.get("part_id", "enclosure_base")),
+                params=dict(payload.get("params") or {}),
+                label=str(payload.get("label", "")),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        snap = _full_snapshot(do_render=True)
+        hub.notify("brep_feature_added", {"feature_id": feat["id"], "kind": feat["kind"]})
+        return {"feature": feat, "state": snap}
 
     # ---------------- AI Organization API (Scoped Tokens, Jobs, Composable Delivery & Audit) ----------------
     @app.get("/api/org/tokens")

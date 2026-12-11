@@ -131,6 +131,43 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": "Export the full compiled 3D assembly in ISO 10303-21 AP214 .step format for FreeCAD, Fusion, SolidWorks, or CNC manufacturing.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "tvashter_ecad_verify",
+        "description": "Run deterministic electrical ERC/DRC safety verification (5V->3.3V overvoltage checks, USB-C 5.1k CC resistors, decoupling capacitors, IPC-2221 trace ampacity, mechanical PCB fit).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_ecad_build",
+        "description": "Generate synchronized KiCad 8/9 .kicad_sch and .kicad_pcb files plus JLCPCB/PCBWay BOM CSV, CPL CSV, and RS-274X Gerber/Excellon factory pack.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_datasheet_search",
+        "description": "Full-text SQLite FTS5 search over verified component datasheets and local files in elec/datasheets/ for exact pinouts, voltage limits, and I2C addresses.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "default": "", "description": "Search keywords (e.g. 'ESP32-S3 GPIO', 'SCD41 I2C', 'TP4056 PROG')"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_power_budget",
+        "description": "Calculate battery runtime (hours/days), USB-C charge duration, and thermal power dissipation (Watts) for the current battery and circuit blocks.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "active_duty_cycle": {"type": "number", "default": 0.25},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_generate_firmware",
+        "description": "Generate synchronized MCU starter firmware (fw/include/pin_map.h, fw/src/main.cpp, fw/platformio.ini) matching exact PCB GPIO pins.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 
@@ -238,6 +275,35 @@ class TvashterMCPHandler:
                 "absolute_path": str(out.resolve()),
                 "bytes": out.stat().st_size,
             }
+
+        if name == "tvashter_ecad_verify":
+            from .ecad import verify_electronics
+
+            return verify_electronics(self.project_root)
+
+        if name == "tvashter_ecad_build":
+            from .ecad import build_kicad_and_fab_pack
+
+            return build_kicad_and_fab_pack(self.project_root)
+
+        if name == "tvashter_datasheet_search":
+            from .ecad import search_datasheets
+
+            hits = search_datasheets(self.project_root, query=str(args.get("query", "")))
+            return {"count": len(hits), "results": hits}
+
+        if name == "tvashter_power_budget":
+            from .ecad import analyze_power_budget
+
+            return analyze_power_budget(
+                self.project_root,
+                active_duty_cycle=float(args.get("active_duty_cycle", 0.25)),
+            )
+
+        if name == "tvashter_generate_firmware":
+            from .ecad import generate_firmware
+
+            return generate_firmware(self.project_root)
 
         raise KeyError(f"Unknown tool: {name}")
 

@@ -1,0 +1,25 @@
+# Tvashter Production HTTPS Reverse Proxy (Caddy 2)
+# Exposes Tvashter's Streamable HTTP MCP endpoint (/mcp) and Studio UI securely
+# over automatic Let's Encrypt TLS with WebSocket upgrade support.
+#
+# Usage:
+#   TVASHTER_DOMAIN=tvashter.example.com caddy run --config deploy/Caddyfile
+
+{$TVASHTER_DOMAIN:localhost} {
+    encode gzip zstd
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "no-referrer"
+    }
+
+    # Streamable HTTP MCP & AI Org API (Bearer token enforced by Tvashter)
+    reverse_proxy /mcp 127.0.0.1:7860 {
+        flush_interval -1
+    }
+
+    # Live Studio UI + WebSocket events
+    reverse_proxy 127.0.0.1:7860
+}

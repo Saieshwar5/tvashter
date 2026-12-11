@@ -1,0 +1,20 @@
+# Rootless Podman / Docker Compose stack for running Tvashter Studio + Streamable HTTP MCP Daemon
+services:
+  tvashterd:
+    build:
+      context: ..
+      dockerfile: containers/Dockerfile.worker
+    image: tvashter-worker:1.0
+    ports:
+      - "127.0.0.1:7421:7421"
+    volumes:
+      - ../:/workspace:rw
+      - tvashter_home:/home/tvashter/.tvashter:rw
+    environment:
+      - TVASHTER_HOME=/home/tvashter/.tvashter
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  tvashter_home:

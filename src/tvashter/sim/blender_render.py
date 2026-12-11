@@ -101,7 +101,7 @@ def _render_pillow_hero(assembly: Assembly, out_path: Path) -> Path:
     # Minimal clean product nameplate bottom-left
     draw.rounded_rectangle([(28, h - 84), (470, h - 24)], radius=10, fill=(14, 17, 23, 210), outline=(249, 115, 22, 180))
     draw.text((44, h - 70), f"TVASHTER STUDIO SHOWCASE  |  {assembly.project_name}", fill=(248, 250, 252, 255))
-    draw.text((44, h - 48), f"{lx} x {ly} x {lz} mm  •  {assembly.total_mass_g:.1f} g  •  {len(assembly.parts)} parts", fill=(156, 163, 175, 255))
+    draw.text((44, h - 48), f"{lx} x {ly} x {lz} mm  |  {assembly.total_mass_g:.1f} g  |  {len(assembly.parts)} parts", fill=(156, 163, 175, 255))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, format="PNG")

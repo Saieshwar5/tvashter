@@ -153,7 +153,13 @@ def run_dfm_analysis(
     slicer_info = _detect_native_slicer()
     lx, ly, lz = assembly.outer_envelope_mm
     bx, by, bz = spec["bed_mm"]
-    bed_fit = lx <= bx and ly <= by and lz <= bz
+    struct_parts = [p for p in assembly.parts if p.category in ("enclosure", "fastener")]
+    oversized = [
+        p.part_id
+        for p in struct_parts
+        if p.size[0] > bx or p.size[1] > by or p.size[2] > bz
+    ]
+    bed_fit = len(oversized) == 0
 
     wall_mm = float(assembly.params_snapshot.get("wall_thickness_mm", 2.2))
     wall_ok = wall_mm >= float(spec["min_wall_mm"])

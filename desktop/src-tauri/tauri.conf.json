@@ -1,0 +1,29 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Tvashter Studio",
+  "version": "1.0.0",
+  "identifier": "dev.tvashter.studio",
+  "build": {
+    "devUrl": "http://127.0.0.1:7421",
+    "frontendDist": "../src/tvashter/web"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Tvashter — AI-First Physical Product Studio",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["appimage", "deb"],
+    "linux": {
+      "appimage": { "bundleMediaFramework": false }
+    }
+  }
+}

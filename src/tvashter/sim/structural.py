@@ -90,7 +90,7 @@ def _render_stress_heatmap_png(
         z1 -= z_mid
         score = part_scores.get(part.part_id, 0.1)
         rgb = _heat_color(score) if part.category in ("enclosure", "fastener") else (75, 85, 99)
-        layer = 0 if part.part_id == "enclosure_base" else 1
+        layer = 0 if part.part_id == "enclosure_base" else (2 if part.cutaway_lift else 1)
         quads = [
             (1.10, [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]),
             (0.65, [(x0, y1, z0), (x1, y1, z0), (x1, y0, z0), (x0, y0, z0)]),

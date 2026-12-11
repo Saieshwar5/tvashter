@@ -735,4 +735,98 @@ def create_app(project_root: Path) -> FastAPI:
             export_assembly(assembly, root)
         return FileResponse(path, media_type=media, filename=filename)
 
+    # ---------------- AI Organization API (Scoped Tokens, Jobs, Composable Delivery & Audit) ----------------
+    @app.get("/api/org/tokens")
+    def api_org_list_tokens() -> dict[str, Any]:
+        from .org import list_tokens
+
+        return {"tokens": list_tokens(), "mcp_endpoint": "/mcp"}
+
+    @app.post("/api/org/tokens/create")
+    def api_org_create_token(payload: dict[str, Any]) -> dict[str, Any]:
+        from .org import create_token
+
+        try:
+            return create_token(
+                name=str(payload.get("name", "Org Agent")),
+                scope=str(payload.get("scope", "read_only")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/org/tokens/{token_id}/revoke")
+    def api_org_revoke_token(token_id: str) -> dict[str, Any]:
+        from .org import revoke_token
+
+        try:
+            return revoke_token(token_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/org/jobs")
+    def api_org_list_jobs() -> dict[str, Any]:
+        from .org import list_jobs
+
+        return {"jobs": list_jobs(_root())}
+
+    @app.post("/api/org/jobs")
+    def api_org_create_job(payload: dict[str, Any]) -> dict[str, Any]:
+        from .org import create_job
+
+        try:
+            return create_job(
+                _root(),
+                goal=str(payload.get("goal", "Build physical product")),
+                autonomy_mode=str(payload.get("autonomy_mode", "milestone_gates")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/org/jobs/{job_id}/approve")
+    def api_org_approve_job(job_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .org import approve_milestone
+
+        approver = str((payload or {}).get("approver", "human_admin"))
+        try:
+            return approve_milestone(_root(), job_id, approver=approver)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/org/deliver")
+    def api_org_deliver(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .org import deliver_artifacts
+
+        body = payload or {}
+        try:
+            return deliver_artifacts(
+                _root(),
+                include=body.get("include"),
+                label=str(body.get("label", "dossier")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/org/deliver/{zip_filename}")
+    def api_org_download_delivery(zip_filename: str) -> FileResponse:
+        safe = Path(zip_filename).name
+        path = _root() / ".tvashter" / "deliveries" / safe
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Delivery archive not found.")
+        return FileResponse(path, media_type="application/zip", filename=safe)
+
+    @app.get("/api/org/audit-log")
+    def api_org_audit_log(limit: int = 100) -> dict[str, Any]:
+        from .org import read_audit_log
+
+        return {"events": read_audit_log(limit=limit)}
+
+    from .org import mount_http_mcp
+
+    mount_http_mcp(
+        app,
+        get_active_root=_root,
+        set_active_root=lambda p: state.__setitem__("active_root", p),
+        projects_base=state["projects_base"],
+    )
+
     return app

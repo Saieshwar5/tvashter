@@ -480,9 +480,17 @@
                 <button class="mini-btn" id="redoBtn" title="Redo (Ctrl+Y)" disabled>↷</button>
                 <button class="mini-btn" id="togglePartsBtn">Parts ▾</button>
                 <button class="mini-btn primary" id="webglToggleBtn" title="Hardware WebGL2 PBR .GLB rendering">WebGL PBR</button>
-                <button class="mini-btn" id="heatmapToggleBtn" title="Overlay 3D FEA structural stress heatmap directly on GPU mesh">3D Heatmap</button>
+                <button class="mini-btn primary" id="projToggleBtn" title="Toggle Perspective vs Orthographic CAD camera">Persp</button>
+                <button class="mini-btn" id="heatmapToggleBtn" title="Cycle 3D GPU field overlay: Off → Real FEA Stress → Real 3D Thermal">3D Field: Off</button>
                 <button class="mini-btn" id="wireframeBtn">Wireframe</button>
                 <button class="mini-btn" id="xrayBtn">X-Ray</button>
+                <select id="sectionAxisSelect" class="compact-select" title="Cross-section clipping plane">
+                  <option value="none">Section: Off</option>
+                  <option value="x">Slice X</option>
+                  <option value="y">Slice Y</option>
+                  <option value="z">Slice Z</option>
+                </select>
+                <input id="sectionPosSlider" type="range" min="5" max="95" value="50" style="width:68px; display:none; accent-color:var(--accent);" title="Section plane position" />
                 <select id="scaleRefSelect" class="compact-select" title="Real-world scale reference">
                   <option value="none">Scale Ref: None</option>
                   <option value="hand">Ref: Human Hand</option>
@@ -491,6 +499,7 @@
                   <option value="person">Ref: Person (1.7m)</option>
                 </select>
               </div>
+              <div class="hud-card" id="fieldLegendHud" style="display:none; font-size:11px; max-width:260px;"></div>
               <div class="hud-card parts-drawer" id="partsDrawer" style="display:none;">
                 <div class="row-between">
                   <strong style="font-size:11.5px; color:var(--text-muted);">PARTS (HIDE / LOCK)</strong>
@@ -746,9 +755,13 @@
     activeTool: "select",
     selectedPartId: null,
     rulerFirstPart: null,
+    rulerFirstHit: null,
     hiddenParts: new Set(),
     webglMode: true,
     heatmap3d: false,
+    heatmapMode: "off", // "off" | "fea" | "thermal"
+    sectionAxis: "none", // "none" | "x" | "y" | "z"
+    sectionPos: 0.5,
     webglRenderer: null,
     glbSyncKey: "",
     wireframe: false,
@@ -756,7 +769,7 @@
     cutaway: 0,
     explode: 0,
     scaleRef: "none",
-    cam: { yaw: 0.68, pitch: 0.52, zoom: 1.0, panX: 0, panY: 0 },
+    cam: { yaw: 0.68, pitch: 0.52, zoom: 1.0, panX: 0, panY: 0, projection: "perspective" },
     compareCam: { yaw: 0.68, pitch: 0.52 },
     compareSnapshotData: null,
     pendingChips: [], // visual guidance chips attached to next chat send
@@ -1550,23 +1563,54 @@
     }
   }
 
+  async function loadSolverFieldToGPU(mode) {
+    const renderer = ensureWebGLRenderer();
+    if (!renderer || !renderer.ready || mode === "off") {
+      if ($("fieldLegendHud")) $("fieldLegendHud").style.display = "none";
+      return;
+    }
+    try {
+      const data = await api(`/api/sim/fields?kind=${encodeURIComponent(mode)}`);
+      const ok = renderer.uploadScalarField(data, mode);
+      const hud = $("fieldLegendHud");
+      if (hud && ok && renderer.activeFieldMeta) {
+        const m = renderer.activeFieldMeta;
+        const grad = mode === "thermal"
+          ? "linear-gradient(90deg,#1a1f6b,#9e248f,#f5751f,#fcf07a)"
+          : "linear-gradient(90deg,#145ceb,#0fc7a6,#f2d124,#f53829)";
+        hud.style.display = "block";
+        hud.innerHTML = `<div class="row-between"><strong>${mode === "thermal" ? "3D FVM Thermal" : "CalculiX FEA"}</strong><span style="color:var(--text-dim);">${escapeHtml(m.engine)}</span></div>
+          <div style="height:8px; border-radius:4px; margin:4px 0; background:${grad};"></div>
+          <div class="row-between" style="color:var(--text-muted);"><span>${m.min} ${m.unit}</span><span>${m.max} ${m.unit}</span></div>`;
+      }
+      draw3D();
+    } catch (_e) {}
+  }
+
   let lastHitBoxes = [];
-  function draw3D() {
-    if (!S.data || S.data.is_empty || !S.data.assembly) return;
-    const renderOpts = {
+  function currentRenderOpts() {
+    return {
       selectedPartId: S.selectedPartId,
       hiddenParts: S.hiddenParts,
       wireframe: S.wireframe,
       xray: S.xray,
-      heatmap: S.heatmap3d,
+      heatmap: S.heatmapMode !== "off" || S.heatmap3d,
+      heatmapMode: S.heatmapMode,
+      sectionAxis: S.sectionAxis,
+      sectionPos: S.sectionPos,
       cutaway: S.cutaway,
       explode: S.explode,
       scaleRef: S.scaleRef,
-      collidingIds: (S.data.verification && S.data.verification.colliding_part_ids) || [],
+      collidingIds: (S.data && S.data.verification && S.data.verification.colliding_part_ids) || [],
       pins: (S.data && S.data.pins) || [],
       areaDrag: S.areaDrag,
       moveGhost: S.moveGhost,
     };
+  }
+
+  function draw3D() {
+    if (!S.data || S.data.is_empty || !S.data.assembly) return;
+    const renderOpts = currentRenderOpts();
 
     const glCanvas = $("canvas3dWebGL");
     let usedWebGL = false;
@@ -1590,11 +1634,20 @@
     });
   }
 
-  function pickPartAt(sx, sy) {
+  function pickSurfaceAt(sx, sy) {
+    if (S.webglMode && S.webglRenderer && S.webglRenderer.gpuMeshes.length > 0 && S.data && S.data.assembly) {
+      const hit = S.webglRenderer.pickSurface(sx, sy, S.cam, S.data.assembly, currentRenderOpts());
+      if (hit && hit.part) return hit;
+    }
     const hits = lastHitBoxes.filter(b => sx >= b.minSx && sx <= b.maxSx && sy >= b.minSy && sy <= b.maxSy);
     if (!hits.length) return null;
     hits.sort((a, b) => b.depth - a.depth);
-    return hits[0].part;
+    return { partId: hits[0].part.part_id, part: hits[0].part, pointMm: hits[0].part.center_mm, normal: [0, 0, 1], exactMesh: false };
+  }
+
+  function pickPartAt(sx, sy) {
+    const hit = pickSurfaceAt(sx, sy);
+    return hit ? hit.part : null;
   }
 
   // ===================== 3D VIEWPORT INTERACTION & 6 TOOLS =====================
@@ -1699,22 +1752,24 @@
     }
 
     if (ds.mode === "orbit" && !ds.moved) {
-      const hit = pickPartAt(x, y);
-      if (!hit) return;
+      const surf = pickSurfaceAt(x, y);
+      if (!surf || !surf.part) return;
+      const hit = surf.part;
+      const hitPt = surf.pointMm || hit.center_mm;
       if (S.activeTool === "select") {
         S.selectedPartId = hit.part_id;
         renderPartsList();
         renderInspector();
         draw3D();
       } else if (S.activeTool === "pin") {
-        const note = prompt(`Pin note on "${hit.label}":`, "Adjust this feature");
+        const note = prompt(`Pin note on "${hit.label}" at (${hitPt[0].toFixed(1)}, ${hitPt[1].toFixed(1)}, ${hitPt[2].toFixed(1)} mm):`, "Adjust this feature");
         if (note) {
           await api("/api/pins", {
             method: "POST",
             body: JSON.stringify({
               part_id: hit.part_id,
               note,
-              point_mm: hit.center_mm,
+              point_mm: hitPt.map(v => Number(v.toFixed(2))),
               semantic_tag: hit.semantic_tag,
               source_file: hit.source_file,
               kind: "pin",
@@ -1725,20 +1780,28 @@
           await refreshState();
         }
       } else if (S.activeTool === "ruler") {
-        if (!S.rulerFirstPart) {
+        if (!S.rulerFirstHit) {
+          S.rulerFirstHit = { partId: hit.part_id, part: hit, pointMm: hitPt };
           S.rulerFirstPart = hit;
           $("rulerReadout").style.display = "block";
-          $("rulerReadout").textContent = `Ruler: selected "${hit.label}". Click a second part to measure.`;
+          $("rulerReadout").textContent = `Ruler: point A on "${hit.label}" (${hitPt[0].toFixed(1)}, ${hitPt[1].toFixed(1)}, ${hitPt[2].toFixed(1)} mm). Click point B.`;
         } else {
+          const surfDist = window.TvashterWebGL && window.TvashterWebGL.measureSurfacePoints
+            ? window.TvashterWebGL.measureSurfacePoints(S.rulerFirstHit, { partId: hit.part_id, pointMm: hitPt })
+            : null;
           const m = await api("/api/measure", {
             method: "POST",
             body: JSON.stringify({ part_a: S.rulerFirstPart.part_id, part_b: hit.part_id }),
           });
           $("rulerReadout").style.display = "block";
-          $("rulerReadout").innerHTML = m.colliding
+          const surfHtml = surfDist
+            ? `<div style="margin-top:3px; color:var(--text-muted);">Surface Δ: <strong>${fmtLen(surfDist.distanceMm)}</strong> (dX=${surfDist.deltaMm[0]}, dY=${surfDist.deltaMm[1]}, dZ=${surfDist.deltaMm[2]} mm)</div>`
+            : "";
+          $("rulerReadout").innerHTML = (m.colliding
             ? `<strong style="color:var(--fail);">COLLISION!</strong> ${escapeHtml(S.rulerFirstPart.label)} ↔ ${escapeHtml(hit.label)} (overlap ${m.overlap_volume_mm3} mm³)`
-            : `<strong style="color:var(--ok);">Clearance: ${fmtLen(m.min_distance_mm)}</strong> (${escapeHtml(S.rulerFirstPart.label)} ↔ ${escapeHtml(hit.label)})`;
+            : `<strong style="color:var(--ok);">Part Clearance: ${fmtLen(m.min_distance_mm)}</strong> (${escapeHtml(S.rulerFirstPart.label)} ↔ ${escapeHtml(hit.label)})`) + surfHtml;
           S.rulerFirstPart = null;
+          S.rulerFirstHit = null;
         }
       }
     }
@@ -2197,17 +2260,43 @@
     if (S.webglMode) syncWebGLModel(true);
     draw3D();
   };
-  $("heatmapToggleBtn").onclick = () => {
-    S.heatmap3d = !S.heatmap3d;
+  if ($("projToggleBtn")) {
+    $("projToggleBtn").onclick = () => {
+      S.cam.projection = S.cam.projection === "perspective" ? "ortho" : "perspective";
+      $("projToggleBtn").textContent = S.cam.projection === "perspective" ? "Persp" : "Ortho";
+      $("projToggleBtn").classList.toggle("primary", S.cam.projection === "perspective");
+      draw3D();
+    };
+  }
+  $("heatmapToggleBtn").onclick = async () => {
+    const nextMap = { off: "fea", fea: "thermal", thermal: "off" };
+    S.heatmapMode = nextMap[S.heatmapMode] || "fea";
+    S.heatmap3d = S.heatmapMode !== "off";
+    const labels = { off: "3D Field: Off", fea: "FEA Stress", thermal: "Thermal °C" };
+    $("heatmapToggleBtn").textContent = labels[S.heatmapMode];
     $("heatmapToggleBtn").classList.toggle("primary", S.heatmap3d);
     if (S.heatmap3d && !S.webglMode) {
       S.webglMode = true;
       $("webglToggleBtn").classList.add("primary");
-      syncWebGLModel(true);
+      await syncWebGLModel(true);
     }
+    await loadSolverFieldToGPU(S.heatmapMode);
     draw3D();
-    showToast(S.heatmap3d ? "3D Structural Stress Heatmap overlay enabled" : "3D Heatmap disabled");
+    showToast(S.heatmapMode === "off" ? "3D solver field overlay disabled" : `Loaded real ${S.heatmapMode.toUpperCase()} nodal field on GPU`);
   };
+  if ($("sectionAxisSelect")) {
+    $("sectionAxisSelect").onchange = (e) => {
+      S.sectionAxis = e.target.value;
+      if ($("sectionPosSlider")) $("sectionPosSlider").style.display = S.sectionAxis === "none" ? "none" : "inline-block";
+      draw3D();
+    };
+  }
+  if ($("sectionPosSlider")) {
+    $("sectionPosSlider").oninput = (e) => {
+      S.sectionPos = Number(e.target.value) / 100.0;
+      draw3D();
+    };
+  }
   if ($("exploreConceptsBtn")) {
     $("exploreConceptsBtn").onclick = async () => {
       const brief = ($("chatInput") && $("chatInput").value.trim()) || "Smart connected physical product";

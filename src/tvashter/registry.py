@@ -27,6 +27,8 @@ def _default_studio_config() -> dict[str, Any]:
             "units_display": "mm",      # "mm" | "in" (internal is ALWAYS metric mm/g/C)
             "chat_side": "left",        # "left" | "right" relative to 3D workspace
             "sidebar_collapsed": False,
+            "ui_mode": "pro",           # "beginner" | "pro"
+            "onboarding_completed": False,
         },
         "defaults": {
             "provider": "claude",
@@ -134,6 +136,10 @@ def update_appearance(updates: dict[str, Any]) -> dict[str, Any]:
         app["chat_side"] = updates["chat_side"]
     if "sidebar_collapsed" in updates:
         app["sidebar_collapsed"] = bool(updates["sidebar_collapsed"])
+    if "ui_mode" in updates and updates["ui_mode"] in ("beginner", "pro"):
+        app["ui_mode"] = updates["ui_mode"]
+    if "onboarding_completed" in updates:
+        app["onboarding_completed"] = bool(updates["onboarding_completed"])
     save_studio_config(cfg)
     return app
 

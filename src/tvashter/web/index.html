@@ -350,6 +350,12 @@
       padding: 6px 10px; outline: none; width: 100%;
     }
     .text-input:focus { border-color: var(--accent); }
+    html[data-ui-mode="beginner"] .pro-only { display: none !important; }
+    .presence-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11px; background: var(--bg-panel); border: 1px solid var(--border); color: var(--text-muted); }
+    .presence-dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; display: inline-block; }
+    .voice-recording { background: rgba(239, 68, 68, 0.2) !important; border-color: #ef4444 !important; color: #fca5a5 !important; }
+    .comment-card { background: var(--bg-panel); border: 1px solid var(--border-soft); border-radius: 8px; padding: 7px 8px; font-size: 11.5px; display: flex; flex-direction: column; gap: 4px; }
+    .onboarding-step { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
   </style>
 </head>
 <body>
@@ -375,6 +381,9 @@
     </nav>
 
     <div class="right-actions">
+      <span class="presence-pill" id="collabPresencePill" title="Live collaborators & revision"><span class="presence-dot"></span><span id="collabPresenceText">1 online • r1</span></span>
+      <button class="pill" id="uiModeToggleBtn" title="Switch Beginner (simplified) vs Pro (full CAD) mode">Mode: Pro</button>
+      <button class="pill" id="openOnboardingBtn" title="Interactive Studio Tour">? Tour</button>
       <button class="pill" id="openCompareBtn">Compare</button>
       <button class="pill" id="openSettingsBtn">Settings</button>
       <a href="/api/export/glb" download style="text-decoration:none;"><button class="pill">GLB</button></a>
@@ -479,18 +488,19 @@
                 <button class="mini-btn" id="undoBtn" title="Undo (Ctrl+Z)" disabled>↶</button>
                 <button class="mini-btn" id="redoBtn" title="Redo (Ctrl+Y)" disabled>↷</button>
                 <button class="mini-btn" id="togglePartsBtn">Parts ▾</button>
-                <button class="mini-btn primary" id="webglToggleBtn" title="Hardware WebGL2 PBR .GLB rendering">WebGL PBR</button>
-                <button class="mini-btn primary" id="projToggleBtn" title="Toggle Perspective vs Orthographic CAD camera">Persp</button>
+                <button class="mini-btn" id="toggleCommentsBtn">💬 Review (0)</button>
+                <button class="mini-btn primary pro-only" id="webglToggleBtn" title="Hardware WebGL2 PBR .GLB rendering">WebGL PBR</button>
+                <button class="mini-btn primary pro-only" id="projToggleBtn" title="Toggle Perspective vs Orthographic CAD camera">Persp</button>
                 <button class="mini-btn" id="heatmapToggleBtn" title="Cycle 3D GPU field overlay: Off → Real FEA Stress → Real 3D Thermal">3D Field: Off</button>
-                <button class="mini-btn" id="wireframeBtn">Wireframe</button>
+                <button class="mini-btn pro-only" id="wireframeBtn">Wireframe</button>
                 <button class="mini-btn" id="xrayBtn">X-Ray</button>
-                <select id="sectionAxisSelect" class="compact-select" title="Cross-section clipping plane">
+                <select id="sectionAxisSelect" class="compact-select pro-only" title="Cross-section clipping plane">
                   <option value="none">Section: Off</option>
                   <option value="x">Slice X</option>
                   <option value="y">Slice Y</option>
                   <option value="z">Slice Z</option>
                 </select>
-                <input id="sectionPosSlider" type="range" min="5" max="95" value="50" style="width:68px; display:none; accent-color:var(--accent);" title="Section plane position" />
+                <input id="sectionPosSlider" class="pro-only" type="range" min="5" max="95" value="50" style="width:68px; display:none; accent-color:var(--accent);" title="Section plane position" />
                 <select id="scaleRefSelect" class="compact-select" title="Real-world scale reference">
                   <option value="none">Scale Ref: None</option>
                   <option value="hand">Ref: Human Hand</option>
@@ -500,13 +510,24 @@
                 </select>
               </div>
               <div class="hud-card" id="fieldLegendHud" style="display:none; font-size:11px; max-width:260px;"></div>
+              <div class="hud-card" id="commentsDrawer" style="display:none; width:280px; max-height:330px; flex-direction:column; gap:6px;">
+                <div class="row-between">
+                  <strong style="font-size:11.5px; color:var(--text-muted);">3D REVIEW COMMENTS</strong>
+                  <span class="badge neutral" id="commentsSignoffBadge" style="font-size:10px;">0 open</span>
+                </div>
+                <div id="commentsList" style="display:flex; flex-direction:column; gap:6px; max-height:190px; overflow-y:auto;"></div>
+                <div style="display:flex; gap:4px; margin-top:4px;">
+                  <input id="newCommentInput" class="text-input" style="font-size:11.5px; padding:5px 7px;" placeholder="Add review comment on selected part..." />
+                  <button class="mini-btn primary" id="addCommentBtn">Post</button>
+                </div>
+              </div>
               <div class="hud-card parts-drawer" id="partsDrawer" style="display:none;">
                 <div class="row-between">
                   <strong style="font-size:11.5px; color:var(--text-muted);">PARTS (HIDE / LOCK)</strong>
                   <span style="font-size:11px; color:var(--text-dim);" id="partsMetaDim">—</span>
                 </div>
                 <div class="parts-list" id="partsList"></div>
-                <div style="border-top:1px solid var(--border); margin-top:8px; padding-top:8px;">
+                <div class="pro-only" style="border-top:1px solid var(--border); margin-top:8px; padding-top:8px;">
                   <div class="row-between" style="margin-bottom:4px;">
                     <strong style="font-size:11px; color:var(--text-muted);">FEATURE TREE</strong>
                     <button class="mini-btn" id="rollbackClearBtn" style="font-size:10px; padding:2px 6px; display:none;">Reset Rollback</button>
@@ -620,8 +641,8 @@
           <div class="tab-scroll">
             <div class="row-between" style="flex-wrap:wrap;">
               <div>
-                <h2 style="margin:0; font-size:18px;">Parts &amp; Multi-Tier Costed BOM</h2>
-                <p class="muted" style="margin:4px 0 0;">Live unit pricing across Qty 1 / 10 / 100 / 1000 + InvenTree export.</p>
+                <h2 style="margin:0; font-size:18px;">Parts, Instant Fab Quotes &amp; Direct 3D Printing</h2>
+                <p class="muted" style="margin:4px 0 0;">Live unit pricing across Qty 1 / 10 / 100 / 1000, JLCPCB/Xometry quotes, and OctoPrint/Klipper Moonraker print push.</p>
               </div>
               <div class="row">
                 <select id="bomPresetSelect" class="compact-select">
@@ -635,6 +656,27 @@
               </div>
             </div>
             <div class="card-grid" id="bomTierCards"></div>
+            <div class="compare-grid" style="margin-top:12px;">
+              <div class="info-card" id="fabQuoteCard">
+                <div class="row-between">
+                  <strong>Instant Factory Quote (JLCPCB / Xometry)</strong>
+                  <button class="mini-btn primary" id="requestFabQuoteBtn">Get Quote</button>
+                </div>
+                <div class="row" style="margin-top:4px;">
+                  <select id="fabVendorSelect" class="compact-select"><option value="jlcpcb">JLCPCB</option><option value="xometry">Xometry</option><option value="pcbway">PCBWay</option></select>
+                  <select id="fabProcessSelect" class="compact-select"><option value="pcba">PCBA</option><option value="cnc">CNC 3-Axis</option><option value="fdm">3DP FDM</option><option value="sla">3DP SLA</option></select>
+                  <input id="fabQtyInput" type="number" min="1" value="10" class="text-input" style="width:70px; padding:4px 6px;" />
+                </div>
+                <div id="fabQuoteOut" class="muted" style="font-size:12px; margin-top:4px;">Click Get Quote to package Gerbers/STEP and price live.</div>
+              </div>
+              <div class="info-card" id="printerSendCard">
+                <div class="row-between">
+                  <strong>Direct 3D Printer (OctoPrint / Moonraker / Bambu)</strong>
+                  <button class="mini-btn" id="addPrinterQuickBtn">+ Add Printer</button>
+                </div>
+                <div id="printersListBox" class="muted" style="font-size:12px; margin-top:4px;">No printers configured yet.</div>
+              </div>
+            </div>
             <table class="clean">
               <thead>
                 <tr><th>Item</th><th>SKU</th><th>Mass</th><th>Qty 1</th><th>Qty 100</th></tr>
@@ -744,6 +786,41 @@
   </div>
 </div>
 
+<!-- MODAL: INTERACTIVE FIRST-RUN ONBOARDING TOUR -->
+<div class="modal-backdrop" id="onboardingModal">
+  <div class="modal" style="max-width:680px;">
+    <div class="modal-head">
+      <strong>Welcome to Tvashter — AI-First Physical Product Studio</strong>
+      <button class="ghost" data-close-modal="onboardingModal">✕</button>
+    </div>
+    <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+      <p class="muted" style="margin:0; font-size:13px;">
+        Choose your workspace mode and walk through how humans and AI agents engineer real hardware together:
+      </p>
+      <div class="row" style="gap:10px;">
+        <button class="pill" id="onboardBeginnerBtn" style="flex:1; padding:10px;">🌱 Beginner Mode (Guided &amp; Simple)</button>
+        <button class="pill primary" id="onboardProBtn" style="flex:1; padding:10px;">⚙️ Pro CAD Mode (Full Engineering Suite)</button>
+      </div>
+      <div class="onboarding-step">
+        <strong>1. Describe or Sketch Your Product</strong>
+        <span class="muted" style="font-size:12px;">Type or speak a plain-English goal in Chat (or drop STL/STEP/PDF files). Tvashter generates real watertight 3D geometry, pin-level KiCad PCBs, and starter firmware.</span>
+      </div>
+      <div class="onboarding-step">
+        <strong>2. Inspect in WebGL2 &amp; Lock Your Constraints</strong>
+        <span class="muted" style="font-size:12px;">Use Select, Pin, Pencil, Ruler, Section Planes, and 3D FEA/Thermal overlays. Lock critical dimensions so AI agents must ask with a Trade-Off Card before touching them.</span>
+      </div>
+      <div class="onboarding-step">
+        <strong>3. Verify Physics &amp; Send Straight to Factory / 3D Printer</strong>
+        <span class="muted" style="font-size:12px;">Run real CalculiX FEA, 3D FVM Thermal, MuJoCo dynamics, and spatial ECAD DRC — then export STEP/Gerbers, get JLCPCB/Xometry instant quotes, or push G-code to OctoPrint/Moonraker.</span>
+      </div>
+      <div class="row-between" style="margin-top:4px;">
+        <button class="mini-btn ghost" id="skipOnboardingBtn">Skip Tour</button>
+        <button class="pill primary" id="completeOnboardingBtn">Start Engineering →</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script src="/static/tvashter-webgl.js"></script>
@@ -814,6 +891,10 @@
   function applyAppearance(ap) {
     if (!ap) return;
     document.documentElement.setAttribute("data-theme", ap.theme || "obsidian_forge");
+    const mode = ap.ui_mode === "beginner" ? "beginner" : "pro";
+    document.documentElement.setAttribute("data-ui-mode", mode);
+    const modeBtn = $("uiModeToggleBtn");
+    if (modeBtn) modeBtn.textContent = mode === "beginner" ? "Mode: Beginner" : "Mode: Pro";
     $("studioMain").classList.toggle("chat-right", ap.chat_side === "right");
     const u = ap.units_display || ap.units || "mm";
     $("railFoot").textContent = (u === "in" ? "Imperial (in)" : "Metric (mm)") + " • Local Engine";
@@ -848,6 +929,7 @@
     render3DVisibility();
     renderPartsList();
     renderFeatureTreeAndHistory();
+    renderCommentsAndPrinters();
     renderInspector();
     renderCircuitTab();
     renderBomTab();
@@ -2395,10 +2477,48 @@
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChatText(); }
   });
 
-  // Push-to-Talk Voice Mic
-  $("voiceBtn").onclick = () => {
+  // Push-to-Talk Voice Mic (MediaRecorder -> /api/voice/transcribe with Web Speech API fallback)
+  let activeRecorder = null;
+  let activeVoiceChunks = [];
+  $("voiceBtn").onclick = async () => {
+    const btn = $("voiceBtn");
+    if (activeRecorder && activeRecorder.state === "recording") {
+      activeRecorder.stop();
+      btn.classList.remove("voice-recording");
+      btn.textContent = "🎙 Voice";
+      return;
+    }
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== "undefined") {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        activeVoiceChunks = [];
+        const mr = new MediaRecorder(stream);
+        activeRecorder = mr;
+        mr.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) activeVoiceChunks.push(ev.data); };
+        mr.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(activeVoiceChunks, { type: "audio/webm" });
+          const fd = new FormData();
+          fd.append("file", blob, "voice_note.webm");
+          try {
+            const res = await api("/api/voice/transcribe", { method: "POST", body: fd });
+            if (res.transcript) {
+              $("chatInput").value = ($("chatInput").value ? $("chatInput").value + " " : "") + res.transcript;
+              showToast(`Transcribed (${res.engine || "voice"})`);
+            } else {
+              showToast(res.note || "Audio captured — configure local Whisper for offline STT.");
+            }
+          } catch (e) { showToast("Voice upload error: " + e.message); }
+        };
+        mr.start();
+        btn.classList.add("voice-recording");
+        btn.textContent = "⏹ Stop";
+        showToast("Recording voice note... click Stop when done.");
+        return;
+      } catch (_) {}
+    }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { showToast("Browser Speech Recognition unavailable here — type directly in Chat."); return; }
+    if (!SR) { showToast("Voice mic unavailable in this browser — type directly in Chat."); return; }
     const rec = new SR();
     rec.lang = "en-US";
     rec.onresult = (ev) => {
@@ -2408,6 +2528,166 @@
     rec.onerror = () => showToast("Voice capture cancelled.");
     rec.start();
     showToast("Listening...");
+  };
+
+  // v1.9.5: Beginner/Pro Mode, Onboarding Tour, 3D Comments & Sign-Off, Fab Quotes & Direct 3D Printers
+  function renderCommentsAndPrinters() {
+    const d = S.data || {};
+    const comments = d.comments || [];
+    const summary = d.review_signoff || { open_count: 0, approved_count: 0, ready_for_release: true };
+    const toggleBtn = $("toggleCommentsBtn");
+    if (toggleBtn) toggleBtn.textContent = `💬 Review (${summary.open_count || 0})`;
+    const signBadge = $("commentsSignoffBadge");
+    if (signBadge) {
+      signBadge.className = "badge " + (summary.ready_for_release ? "ok" : "warn");
+      signBadge.textContent = summary.ready_for_release ? `✓ ${summary.approved_count || 0} approved` : `${summary.open_count} open`;
+    }
+    const list = $("commentsList");
+    if (list) {
+      list.innerHTML = comments.length ? comments.map((c) => `
+        <div class="comment-card">
+          <div class="row-between">
+            <strong>${escapeHtml(c.author || "Engineer")} ${c.part_id ? `<span class="muted">@ ${escapeHtml(c.part_id)}</span>` : ""}</strong>
+            <span class="badge ${c.status === "approved" ? "ok" : (c.status === "resolved" ? "neutral" : "warn")}" style="font-size:10px;">${escapeHtml(c.status)}</span>
+          </div>
+          <div>${escapeHtml(c.body)}</div>
+          ${(c.replies || []).map((r) => `<div class="muted" style="font-size:11px; padding-left:8px; border-left:2px solid var(--border);">↳ <b>${escapeHtml(r.author)}</b>: ${escapeHtml(r.body)}</div>`).join("")}
+          <div class="row" style="gap:4px; margin-top:2px;">
+            <button class="mini-btn" data-cmt-reply="${escapeHtml(c.id)}" style="font-size:10px; padding:2px 6px;">Reply</button>
+            ${c.status === "open" ? `<button class="mini-btn" data-cmt-status="${escapeHtml(c.id)}:resolved" style="font-size:10px; padding:2px 6px;">Resolve</button>` : ""}
+            ${c.status !== "approved" ? `<button class="mini-btn primary" data-cmt-status="${escapeHtml(c.id)}:approved" style="font-size:10px; padding:2px 6px;">✓ Approve</button>` : ""}
+          </div>
+        </div>
+      `).join("") : `<div class="muted" style="font-size:11.5px;">No review comments yet. Select a part and post feedback below.</div>`;
+      list.querySelectorAll("[data-cmt-reply]").forEach((b) => {
+        b.onclick = async () => {
+          const text = prompt("Reply to thread:");
+          if (!text || !text.trim()) return;
+          await api(`/api/comments/${b.getAttribute("data-cmt-reply")}/reply`, { method: "POST", body: JSON.stringify({ body: text.trim(), author: "Human Reviewer" }) });
+          await refreshState();
+        };
+      });
+      list.querySelectorAll("[data-cmt-status]").forEach((b) => {
+        b.onclick = async () => {
+          const [cid, st] = b.getAttribute("data-cmt-status").split(":");
+          await api(`/api/comments/${cid}/status`, { method: "POST", body: JSON.stringify({ status: st, actor: "Lead Engineer" }) });
+          showToast(`Review thread marked ${st}`);
+          await refreshState();
+        };
+      });
+    }
+
+    const pbox = $("printersListBox");
+    const printers = d.printers || [];
+    if (pbox) {
+      if (!printers.length) {
+        pbox.innerHTML = "No printers registered yet. Click + Add Printer for OctoPrint, Klipper Moonraker, or Bambu LAN.";
+      } else {
+        pbox.innerHTML = printers.map((p) => `
+          <div class="row-between" style="padding:4px 0; border-bottom:1px solid var(--border-soft);">
+            <span><b>${escapeHtml(p.name)}</b> <span class="muted">(${escapeHtml(p.kind)})</span></span>
+            <div class="row" style="gap:4px;">
+              <button class="mini-btn primary" data-print-id="${escapeHtml(p.id)}">Send G-code</button>
+              <button class="mini-btn ghost" data-del-printer="${escapeHtml(p.id)}">✕</button>
+            </div>
+          </div>
+        `).join("");
+        pbox.querySelectorAll("[data-print-id]").forEach((b) => {
+          b.onclick = async () => {
+            const pid = b.getAttribute("data-print-id");
+            const res = await api(`/api/printers/${pid}/print`, { method: "POST", body: JSON.stringify({ start_print: false }) });
+            showToast(res.uploaded ? `Uploaded ${res.sliced.filename} to ${res.printer.name}` : `Print upload failed: ${res.error}`);
+          };
+        });
+        pbox.querySelectorAll("[data-del-printer]").forEach((b) => {
+          b.onclick = async () => {
+            await api(`/api/printers/${b.getAttribute("data-del-printer")}`, { method: "DELETE" });
+            await refreshState();
+          };
+        });
+      }
+    }
+
+    if (d.collab && $("collabPresenceText") && !S.collabWsOpen) {
+      const n = Math.max(1, (d.collab.peers || []).length);
+      $("collabPresenceText").textContent = `${n} online • r${d.collab.revision || 1}`;
+    }
+  }
+
+  $("toggleCommentsBtn").onclick = () => {
+    const dr = $("commentsDrawer");
+    dr.style.display = dr.style.display === "none" ? "flex" : "none";
+  };
+  $("addCommentBtn").onclick = async () => {
+    const inp = $("newCommentInput");
+    const body = inp.value.trim();
+    if (!body) return;
+    await api("/api/comments", {
+      method: "POST",
+      body: JSON.stringify({ body, author: "Human Reviewer", part_id: S.selectedPartId || "", category: "review" }),
+    });
+    inp.value = "";
+    showToast("Review comment posted");
+    await refreshState();
+  };
+
+  $("uiModeToggleBtn").onclick = async () => {
+    const cur = (S.data && S.data.appearance && S.data.appearance.ui_mode) || "pro";
+    const next = cur === "beginner" ? "pro" : "beginner";
+    S.data.appearance = await api("/api/appearance", { method: "POST", body: JSON.stringify({ ui_mode: next }) });
+    applyAppearance(S.data.appearance);
+    showToast(`Switched to ${next === "beginner" ? "Beginner" : "Pro CAD"} Mode`);
+  };
+
+  $("openOnboardingBtn").onclick = () => $("onboardingModal").classList.add("open");
+  $("onboardBeginnerBtn").onclick = async () => {
+    S.data.appearance = await api("/api/appearance", { method: "POST", body: JSON.stringify({ ui_mode: "beginner" }) });
+    applyAppearance(S.data.appearance);
+    showToast("Beginner Mode selected");
+  };
+  $("onboardProBtn").onclick = async () => {
+    S.data.appearance = await api("/api/appearance", { method: "POST", body: JSON.stringify({ ui_mode: "pro" }) });
+    applyAppearance(S.data.appearance);
+    showToast("Pro CAD Mode selected");
+  };
+  async function finishOnboarding() {
+    $("onboardingModal").classList.remove("open");
+    try {
+      S.data.appearance = await api("/api/appearance", { method: "POST", body: JSON.stringify({ onboarding_completed: true }) });
+    } catch (_) {}
+  }
+  $("skipOnboardingBtn").onclick = finishOnboarding;
+  $("completeOnboardingBtn").onclick = finishOnboarding;
+
+  $("requestFabQuoteBtn").onclick = async () => {
+    const out = $("fabQuoteOut");
+    out.textContent = "Packaging Gerber/STEP artifacts and calculating quote...";
+    try {
+      const res = await api("/api/suppliers/fab-quote", {
+        method: "POST",
+        body: JSON.stringify({
+          vendor: $("fabVendorSelect").value,
+          process: $("fabProcessSelect").value,
+          qty: Number($("fabQtyInput").value || 10),
+        }),
+      });
+      const q = res.quote || {};
+      out.innerHTML = `<strong>${escapeHtml(res.vendor.toUpperCase())} ${escapeHtml(res.process.toUpperCase())} × ${res.qty}</strong>: \$${q.unit_price_usd}/ea • Total <b>\$${q.total_price_usd}</b> • ${q.lead_time_days}d lead (${res.artifacts.length} artifacts packaged)`;
+    } catch (e) { out.textContent = "Quote error: " + e.message; }
+  };
+
+  $("addPrinterQuickBtn").onclick = async () => {
+    const name = prompt("Printer Name:", "Workshop Klipper") || "";
+    if (!name.trim()) return;
+    const kind = (prompt("Type (octoprint | moonraker | bambu_lan):", "moonraker") || "moonraker").trim();
+    const baseUrl = (prompt("Printer URL (e.g. http://192.168.1.50:7125):", "http://127.0.0.1:7125") || "").trim();
+    if (!baseUrl) return;
+    const apiKey = prompt("API Key (optional):", "") || "";
+    try {
+      await api("/api/printers", { method: "POST", body: JSON.stringify({ name, kind, base_url: baseUrl, api_key: apiKey }) });
+      showToast(`Registered ${name}`);
+      await refreshState();
+    } catch (e) { showToast("Printer error: " + e.message); }
   };
 
   // Drag & Drop + File Import
@@ -2431,7 +2711,7 @@
     if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]);
   });
 
-  // Live WebSocket events
+  // Live WebSocket events + Real-Time Collab Presence
   function connectWS() {
     try {
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -2449,8 +2729,26 @@
     } catch (_) {}
   }
 
+  function connectCollabWS() {
+    try {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${location.host}/ws/collab?user=StudioUser`);
+      S.collabWs = ws;
+      ws.onopen = () => { S.collabWsOpen = true; };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.peers && $("collabPresenceText")) {
+            $("collabPresenceText").textContent = `${msg.peers.length} online • r${msg.revision || 1}`;
+          }
+        } catch (_) {}
+      };
+      ws.onclose = () => { S.collabWsOpen = false; setTimeout(connectCollabWS, 4000); };
+    } catch (_) {}
+  }
+
   window.addEventListener("resize", () => { draw3D(); if (S.activeTool === "pencil") resizeSketchCanvas(); });
-  refreshState().then(connectWS).catch((e) => showToast("Failed to load studio: " + e.message));
+  refreshState().then(() => { connectWS(); connectCollabWS(); }).catch((e) => showToast("Failed to load studio: " + e.message));
 })();
 </script>
 </body>

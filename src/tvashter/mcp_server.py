@@ -309,6 +309,50 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": "Execute classical analytical physics benchmarks (CalculiX C3D20R cantilever beam FEA, SciPy 3D FVM thermal energy conservation, MuJoCo static pendulum torque) to prove solver numerical accuracy.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "tvashter_sketch_solve",
+        "description": "Save and solve a 2D parametric sketch with geometric constraints (fixed, horizontal, vertical, distance, parallel, perpendicular, equal_length, point_on_circle, B-spline).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "points": {"type": "array", "items": {"type": "object"}},
+                "constraints": {"type": "array", "items": {"type": "object"}},
+                "spline": {"type": "boolean", "default": False},
+                "save": {"type": "boolean", "default": True},
+            },
+            "required": ["points"],
+            "additionalProperties": True,
+        },
+    },
+    {
+        "name": "tvashter_feature_tree",
+        "description": "Manage the editable parametric CSG feature tree (list, add, update, delete, rollback) supporting sketch_extrude, revolve, loft, chamfer_box, boolean_cut, boolean_union, boolean_intersect, and fillet.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "add", "update", "delete", "rollback"], "default": "list"},
+                "feature_id": {"type": "string"},
+                "kind": {"type": "string"},
+                "name": {"type": "string"},
+                "params": {"type": "object"},
+                "enabled": {"type": "boolean"},
+                "rollback_index": {"type": ["integer", "null"]},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_undo",
+        "description": "Undo the last workspace edit and rebuild the previous design revision.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_redo",
+        "description": "Redo a previously undone workspace edit and rebuild.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
 ]
 
 
@@ -594,6 +638,74 @@ class TvashterMCPHandler:
             from .sim import run_all_benchmarks
 
             return run_all_benchmarks()
+
+        if name == "tvashter_sketch_solve":
+            from .engine.sketch import save_sketch, solve_sketch
+
+            sketch_doc = {k: v for k, v in args.items() if k != "save"}
+            if args.get("save", True):
+                sketch_doc = save_sketch(self.project_root, sketch_doc)
+            return solve_sketch(sketch_doc)
+
+        if name == "tvashter_feature_tree":
+            from .engine.feature_tree import (
+                add_tree_feature,
+                delete_tree_feature,
+                load_feature_tree,
+                set_feature_rollback,
+                update_tree_feature,
+            )
+            from .history import ensure_baseline_history, record_history_point
+
+            act = str(args.get("action", "list")).lower()
+            if act == "list":
+                return load_feature_tree(self.project_root)
+            ensure_baseline_history(self.project_root, label="Before MCP feature tree edit")
+            if act == "add":
+                feat = add_tree_feature(
+                    self.project_root,
+                    kind=str(args["kind"]),
+                    name=str(args.get("name", "")),
+                    params=dict(args.get("params") or {}),
+                    enabled=bool(args.get("enabled", True)),
+                )
+                record_history_point(self.project_root, label=f"MCP Add {feat['kind']}")
+            elif act == "update":
+                feat = update_tree_feature(
+                    self.project_root,
+                    str(args["feature_id"]),
+                    params=args.get("params"),
+                    enabled=args.get("enabled"),
+                    name=args.get("name"),
+                )
+                record_history_point(self.project_root, label=f"MCP Update {feat['id']}")
+            elif act == "delete":
+                delete_tree_feature(self.project_root, str(args["feature_id"]))
+                record_history_point(self.project_root, label=f"MCP Delete {args['feature_id']}")
+                feat = {"deleted": args["feature_id"]}
+            elif act == "rollback":
+                feat = set_feature_rollback(self.project_root, args.get("rollback_index"))
+            else:
+                raise ValueError(f"Unsupported feature_tree action: {act}")
+            asm = build_assembly(self.project_root)
+            export_assembly(asm, self.project_root)
+            return {"result": feat, "tree": load_feature_tree(self.project_root), "part_count": len(asm.parts), "total_mass_g": asm.total_mass_g}
+
+        if name == "tvashter_undo":
+            from .history import undo_workspace
+
+            res = undo_workspace(self.project_root)
+            asm = build_assembly(self.project_root)
+            export_assembly(asm, self.project_root)
+            return {**res, "total_mass_g": asm.total_mass_g}
+
+        if name == "tvashter_redo":
+            from .history import redo_workspace
+
+            res = redo_workspace(self.project_root)
+            asm = build_assembly(self.project_root)
+            export_assembly(asm, self.project_root)
+            return {**res, "total_mass_g": asm.total_mass_g}
 
         raise KeyError(f"Unknown tool: {name}")
 

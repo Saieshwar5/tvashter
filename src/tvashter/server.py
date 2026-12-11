@@ -226,6 +226,9 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
         )
 
         from .engine.emboss import list_emboss_features
+        from .engine.feature_tree import load_feature_tree
+        from .engine.sketch import list_sketches
+        from .history import get_history_status
 
         return {
             "version": __version__,
@@ -241,6 +244,9 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             "pins": list_pins(root, include_resolved=False),
             "chat": load_chat(root),
             "snapshots": list_snapshots(root),
+            "history": get_history_status(root),
+            "feature_tree": load_feature_tree(root),
+            "sketches": list_sketches(root),
             "projects": list_registered_projects(),
             "providers": list_providers(project_root=root),
             "appearance": load_studio_config()["appearance"],
@@ -437,12 +443,17 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
     # ---------------- Parameters, Locks & Material Swatches ----------------
     @app.post("/api/params")
     def api_update_params(req: ParamUpdateRequest) -> dict[str, Any]:
+        from .history import ensure_baseline_history, record_history_point
+
+        root = _root()
+        ensure_baseline_history(root, label="Before parameter edit")
         try:
-            update_params(_root(), req.updates, actor=req.actor)
+            update_params(root, req.updates, actor=req.actor)
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except (KeyError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        record_history_point(root, label="Params: " + ", ".join(sorted(req.updates.keys()))[:48])
         snap = _full_snapshot(do_render=True)
         hub.notify("params_updated", {"updates": req.updates})
         return snap
@@ -1131,6 +1142,144 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
         dest = tmp_dir / Path(file.filename or "clip.wav").name
         dest.write_bytes(await file.read())
         return transcribe_audio_file(dest)
+
+    # ---------------- v1.7 Undo/Redo History, Parametric Feature Tree & 2D Sketches ----------------
+    @app.get("/api/history")
+    def api_history_status() -> dict[str, Any]:
+        from .history import get_history_status
+
+        return get_history_status(_root())
+
+    @app.post("/api/history/undo")
+    def api_history_undo() -> dict[str, Any]:
+        from .history import undo_workspace
+
+        try:
+            res = undo_workspace(_root())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        snap = _full_snapshot(do_render=True)
+        hub.notify("history_undo", {"restored": res["restored"]["id"]})
+        return {"restored": res["restored"], "state": snap}
+
+    @app.post("/api/history/redo")
+    def api_history_redo() -> dict[str, Any]:
+        from .history import redo_workspace
+
+        try:
+            res = redo_workspace(_root())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        snap = _full_snapshot(do_render=True)
+        hub.notify("history_redo", {"restored": res["restored"]["id"]})
+        return {"restored": res["restored"], "state": snap}
+
+    @app.get("/api/features")
+    def api_list_features() -> dict[str, Any]:
+        from .engine.feature_tree import load_feature_tree
+
+        return load_feature_tree(_root())
+
+    @app.post("/api/features")
+    def api_add_feature(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.feature_tree import add_tree_feature
+        from .history import ensure_baseline_history, record_history_point
+
+        root = _root()
+        ensure_baseline_history(root, label="Before feature")
+        try:
+            feat = add_tree_feature(
+                root,
+                kind=str(payload["kind"]),
+                name=str(payload.get("name", "")),
+                params=dict(payload.get("params") or {}),
+                enabled=bool(payload.get("enabled", True)),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        record_history_point(root, label=f"Add {feat['kind']}: {feat['name']}")
+        snap = _full_snapshot(do_render=True)
+        hub.notify("feature_added", {"feature_id": feat["id"]})
+        return {"feature": feat, "state": snap}
+
+    @app.put("/api/features/{feature_id}")
+    def api_update_feature(feature_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.feature_tree import update_tree_feature
+        from .history import ensure_baseline_history, record_history_point
+
+        root = _root()
+        ensure_baseline_history(root, label="Before feature update")
+        try:
+            feat = update_tree_feature(
+                root,
+                feature_id,
+                params=payload.get("params"),
+                enabled=payload.get("enabled"),
+                name=payload.get("name"),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        record_history_point(root, label=f"Update feature {feature_id}")
+        snap = _full_snapshot(do_render=True)
+        hub.notify("feature_updated", {"feature_id": feature_id})
+        return {"feature": feat, "state": snap}
+
+    @app.delete("/api/features/{feature_id}")
+    def api_delete_feature(feature_id: str) -> dict[str, Any]:
+        from .engine.feature_tree import delete_tree_feature
+        from .history import ensure_baseline_history, record_history_point
+
+        root = _root()
+        ensure_baseline_history(root, label="Before feature delete")
+        if not delete_tree_feature(root, feature_id):
+            raise HTTPException(status_code=404, detail=f"Feature {feature_id!r} not found")
+        record_history_point(root, label=f"Delete feature {feature_id}")
+        snap = _full_snapshot(do_render=True)
+        hub.notify("feature_deleted", {"feature_id": feature_id})
+        return {"deleted": True, "feature_id": feature_id, "state": snap}
+
+    @app.post("/api/features/rollback")
+    def api_rollback_features(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.feature_tree import set_feature_rollback
+
+        tree = set_feature_rollback(_root(), payload.get("rollback_index"))
+        snap = _full_snapshot(do_render=True)
+        hub.notify("feature_rollback", {"rollback_index": tree["rollback_index"]})
+        return {"feature_tree": tree, "state": snap}
+
+    @app.get("/api/sketches")
+    def api_list_sketches() -> dict[str, Any]:
+        from .engine.sketch import list_sketches
+
+        return {"sketches": list_sketches(_root())}
+
+    @app.post("/api/sketches")
+    def api_save_sketch(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.sketch import save_sketch, solve_sketch
+        from .history import ensure_baseline_history, record_history_point
+
+        root = _root()
+        ensure_baseline_history(root, label="Before sketch edit")
+        saved = save_sketch(root, payload)
+        solved = solve_sketch(saved)
+        record_history_point(root, label=f"Sketch {saved['id']}")
+        return {"sketch": saved, "solved": solved}
+
+    @app.post("/api/sketches/solve")
+    def api_solve_sketch(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.sketch import solve_sketch
+
+        return solve_sketch(payload)
+
+    @app.get("/api/parts/{part_id}/mesh-info")
+    def api_part_mesh_info(part_id: str) -> dict[str, Any]:
+        from .engine.csg_kernel import inspect_mesh_watertight
+
+        asm = build_assembly(_root())
+        part = asm.get_part(part_id)
+        if part is None:
+            raise HTTPException(status_code=404, detail=f"Part {part_id!r} not found")
+        return {"part_id": part_id, "shape": part.shape, **inspect_mesh_watertight(part)}
 
     from .org import mount_http_mcp
 

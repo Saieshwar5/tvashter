@@ -476,6 +476,8 @@
             <!-- Top-Left Viewport Controls & Collapsible Parts -->
             <div class="hud-tl">
               <div class="hud-pill-row">
+                <button class="mini-btn" id="undoBtn" title="Undo (Ctrl+Z)" disabled>↶</button>
+                <button class="mini-btn" id="redoBtn" title="Redo (Ctrl+Y)" disabled>↷</button>
                 <button class="mini-btn" id="togglePartsBtn">Parts ▾</button>
                 <button class="mini-btn primary" id="webglToggleBtn" title="Hardware WebGL2 PBR .GLB rendering">WebGL PBR</button>
                 <button class="mini-btn" id="heatmapToggleBtn" title="Overlay 3D FEA structural stress heatmap directly on GPU mesh">3D Heatmap</button>
@@ -495,6 +497,13 @@
                   <span style="font-size:11px; color:var(--text-dim);" id="partsMetaDim">—</span>
                 </div>
                 <div class="parts-list" id="partsList"></div>
+                <div style="border-top:1px solid var(--border); margin-top:8px; padding-top:8px;">
+                  <div class="row-between" style="margin-bottom:4px;">
+                    <strong style="font-size:11px; color:var(--text-muted);">FEATURE TREE</strong>
+                    <button class="mini-btn" id="rollbackClearBtn" style="font-size:10px; padding:2px 6px; display:none;">Reset Rollback</button>
+                  </div>
+                  <div id="featureTreeList" style="display:flex; flex-direction:column; gap:3px; max-height:130px; overflow-y:auto; font-size:11.5px;"></div>
+                </div>
               </div>
               <div class="hud-card" id="rulerReadout" style="display:none; max-width:280px; font-size:12px;"></div>
             </div>
@@ -825,6 +834,7 @@
     renderGuidanceChips();
     render3DVisibility();
     renderPartsList();
+    renderFeatureTreeAndHistory();
     renderInspector();
     renderCircuitTab();
     renderBomTab();
@@ -1031,6 +1041,49 @@
       };
       list.appendChild(row);
     }
+  }
+
+  function renderFeatureTreeAndHistory() {
+    const hist = (S.data && S.data.history) || {};
+    if ($("undoBtn")) $("undoBtn").disabled = !hist.can_undo;
+    if ($("redoBtn")) $("redoBtn").disabled = !hist.can_redo;
+    const ftEl = $("featureTreeList");
+    if (!ftEl) return;
+    const tree = (S.data && S.data.feature_tree) || { features: [], rollback_index: null };
+    const feats = tree.features || [];
+    const rb = tree.rollback_index;
+    if ($("rollbackClearBtn")) $("rollbackClearBtn").style.display = rb !== null && rb !== undefined ? "inline-flex" : "none";
+    ftEl.innerHTML = "";
+    if (!feats.length) {
+      ftEl.innerHTML = `<span style="color:var(--text-dim); font-size:11px;">No parametric tree features yet.</span>`;
+      return;
+    }
+    feats.forEach((f, idx) => {
+      const rolled = rb !== null && rb !== undefined && idx >= rb;
+      const row = document.createElement("div");
+      row.className = "part-row";
+      row.style.opacity = (!f.enabled || rolled) ? "0.45" : "1";
+      row.innerHTML = `
+        <span class="part-name" title="${escapeHtml(f.kind)}">${idx + 1}. ${escapeHtml(f.name || f.id)}</span>
+        <button class="icon-mini" data-ft-toggle="${f.id}" title="Suppress/Unsuppress">${f.enabled ? "✓" : "○"}</button>
+        <button class="icon-mini" data-ft-rb="${idx + 1}" title="Rollback after this step">⎯</button>
+        <button class="icon-mini" data-ft-del="${f.id}" title="Delete">✕</button>
+      `;
+      row.querySelector("[data-ft-toggle]").onclick = async () => {
+        const res = await api(`/api/features/${encodeURIComponent(f.id)}`, { method: "PUT", body: JSON.stringify({ enabled: !f.enabled }) });
+        S.data = res.state; S.glbSyncKey = ""; renderAll();
+      };
+      row.querySelector("[data-ft-rb]").onclick = async () => {
+        const res = await api("/api/features/rollback", { method: "POST", body: JSON.stringify({ rollback_index: idx + 1 }) });
+        S.data = res.state; S.glbSyncKey = ""; renderAll();
+        showToast(`Rolled back feature tree to step ${idx + 1}`);
+      };
+      row.querySelector("[data-ft-del]").onclick = async () => {
+        const res = await api(`/api/features/${encodeURIComponent(f.id)}`, { method: "DELETE" });
+        S.data = res.state; S.glbSyncKey = ""; renderAll();
+      };
+      ftEl.appendChild(row);
+    });
   }
 
   function renderInspector() {
@@ -2102,6 +2155,36 @@
       S.cam.yaw = yaw; S.cam.pitch = pitch;
       draw3D();
     };
+  });
+
+  async function triggerUndo() {
+    try {
+      const res = await api("/api/history/undo", { method: "POST" });
+      S.data = res.state; S.glbSyncKey = ""; renderAll();
+      showToast(`Undid to: ${res.restored.label}`);
+    } catch (e) { showToast(e.message); }
+  }
+  async function triggerRedo() {
+    try {
+      const res = await api("/api/history/redo", { method: "POST" });
+      S.data = res.state; S.glbSyncKey = ""; renderAll();
+      showToast(`Redid to: ${res.restored.label}`);
+    } catch (e) { showToast(e.message); }
+  }
+  if ($("undoBtn")) $("undoBtn").onclick = triggerUndo;
+  if ($("redoBtn")) $("redoBtn").onclick = triggerRedo;
+  if ($("rollbackClearBtn")) {
+    $("rollbackClearBtn").onclick = async () => {
+      const res = await api("/api/features/rollback", { method: "POST", body: JSON.stringify({ rollback_index: null }) });
+      S.data = res.state; S.glbSyncKey = ""; renderAll();
+      showToast("Restored full parametric feature tree");
+    };
+  }
+  window.addEventListener("keydown", (e) => {
+    const tag = (e.target && e.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") { e.preventDefault(); triggerUndo(); }
+    if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) { e.preventDefault(); triggerRedo(); }
   });
 
   $("togglePartsBtn").onclick = () => {

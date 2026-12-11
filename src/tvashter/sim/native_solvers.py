@@ -622,13 +622,13 @@ def solve_3d_fvm_thermal(
                 )
 
     return {
-        "grid_dims": [nx, ny, nz],
-        "cell_count": n_cells,
-        "energy_balance_w": round(total_q_out, 5),
-        "shell_avg_c": round(shell_avg_c, 2),
-        "shell_peak_c": round(shell_peak_c, 2),
-        "internal_avg_c": round(internal_avg_c, 2),
-        "core_peak_c": round(core_peak_c, 2),
+        "grid_dims": [int(nx), int(ny), int(nz)],
+        "cell_count": int(n_cells),
+        "energy_balance_w": round(float(total_q_out), 5),
+        "shell_avg_c": round(float(shell_avg_c), 2),
+        "shell_peak_c": round(float(shell_peak_c), 2),
+        "internal_avg_c": round(float(internal_avg_c), 2),
+        "core_peak_c": round(float(core_peak_c), 2),
         "nodes": nodes,
     }
 

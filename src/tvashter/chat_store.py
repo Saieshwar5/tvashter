@@ -44,6 +44,8 @@ def append_chat_message(
     attachments: list[dict[str, Any]] | None = None,
     steps: list[dict[str, str]] | None = None,
     snapshot_id: str | None = None,
+    effort: str = "",
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Append a structured message to the project's single continuous chat."""
     msgs = load_chat(project_root)
@@ -51,10 +53,12 @@ def append_chat_message(
         "id": f"msg_{len(msgs) + 1:04d}",
         "role": role,  # "user" | "assistant" | "system"
         "provider": provider,
+        "effort": effort,
         "text": text,
         "attachments": attachments or [],
         "steps": steps or [],
         "snapshot_id": snapshot_id,
+        "metadata": metadata or {},
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     msgs.append(msg)

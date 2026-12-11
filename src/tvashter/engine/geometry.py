@@ -314,6 +314,48 @@ def default_enclosure_parts(
     return parts, warnings
 
 
+MATERIAL_SWATCHES: dict[str, dict[str, Any]] = {
+    "PETG_MATTE": {"label": "Matte Black PETG", "color_hex": "#334155", "density_g_cm3": 1.27},
+    "PETG_EMBER": {"label": "Ember Orange PETG", "color_hex": "#ea580c", "density_g_cm3": 1.27},
+    "PLA_IVORY": {"label": "Warm Ivory PLA", "color_hex": "#e7e5e4", "density_g_cm3": 1.24},
+    "ABS_GRAPHITE": {"label": "Graphite ABS", "color_hex": "#475569", "density_g_cm3": 1.04},
+    "ALU6061": {"label": "Bead-Blasted Aluminum 6061", "color_hex": "#94a3b8", "density_g_cm3": 2.70},
+    "CARBON_FIBER": {"label": "Carbon Fiber Nylon", "color_hex": "#1e293b", "density_g_cm3": 1.45},
+    "WOOD_WALNUT": {"label": "Walnut Wood", "color_hex": "#78350f", "density_g_cm3": 0.64},
+    "GLASS_FROSTED": {"label": "Frosted Acrylic / Glass", "color_hex": "#38bdf8", "density_g_cm3": 1.18},
+    "SILICONE_GRIP": {"label": "Soft-Touch Silicone", "color_hex": "#4b5563", "density_g_cm3": 1.15},
+    "BRASS_RAW": {"label": "Machined Brass", "color_hex": "#ca8a04", "density_g_cm3": 8.50},
+}
+
+
+def apply_part_materials(parts: list[Box3D], project_root: Path) -> None:
+    """Apply saved per-part material swatch overrides from ``specs/part_materials.yaml``."""
+    mat_path = project_root / "specs" / "part_materials.yaml"
+    if not mat_path.exists():
+        return
+    doc = load_yaml_file(mat_path)
+    overrides = doc.get("materials", {})
+    if not isinstance(overrides, dict):
+        return
+    for part in parts:
+        ov = overrides.get(part.part_id)
+        if not isinstance(ov, dict):
+            continue
+        swatch_key = str(ov.get("swatch", "")).upper()
+        if swatch_key in MATERIAL_SWATCHES:
+            sw = MATERIAL_SWATCHES[swatch_key]
+            part.color_hex = str(ov.get("color_hex") or sw["color_hex"])
+            part.density_g_cm3 = float(ov.get("density_g_cm3") or sw["density_g_cm3"])
+            part.material_name = str(ov.get("label") or sw["label"])
+        else:
+            if ov.get("color_hex"):
+                part.color_hex = str(ov["color_hex"])
+            if ov.get("density_g_cm3"):
+                part.density_g_cm3 = float(ov["density_g_cm3"])
+            if ov.get("label"):
+                part.material_name = str(ov["label"])
+
+
 def build_assembly(project_root: Path) -> Assembly:
     """Compile the physical assembly for a Tvashter project directory."""
     manifest = load_yaml_file(project_root / "tvashter.yaml")
@@ -322,6 +364,21 @@ def build_assembly(project_root: Path) -> Assembly:
 
     params, locks = extract_param_values(params_doc)
     warnings: list[str] = []
+    project_meta = manifest.get("project", {}) if isinstance(manifest, dict) else {}
+    project_name = str(project_meta.get("name", project_root.name))
+    backend = "build123d+tvashter-solid" if _has_build123d() else "tvashter-solid-v0.2"
+
+    # Respect empty-workspace mode: stay cleanly blank until the first build/chat prompt
+    if project_meta.get("built") is False:
+        return Assembly(
+            project_name=project_name,
+            backend=backend,
+            parts=[],
+            params_snapshot=params,
+            interfaces_snapshot=interfaces_doc,
+            warnings=["Empty workspace — describe your product in Chat to generate your first concept."],
+        )
+
     parts: list[Box3D] | None = None
 
     # Allow projects to customize geometry via mech/assembly.py -> build_parts(...)
@@ -338,8 +395,7 @@ def build_assembly(project_root: Path) -> Assembly:
         parts, default_warnings = default_enclosure_parts(params, locks, interfaces_doc)
         warnings.extend(default_warnings)
 
-    backend = "build123d+tvashter-solid" if _has_build123d() else "tvashter-solid-v0.1"
-    project_name = str(manifest.get("project", {}).get("name", project_root.name))
+    apply_part_materials(parts, project_root)
 
     return Assembly(
         project_name=project_name,

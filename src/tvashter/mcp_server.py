@@ -309,6 +309,130 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": "Execute classical analytical physics benchmarks (CalculiX C3D20R cantilever beam FEA, SciPy 3D FVM thermal energy conservation, MuJoCo static pendulum torque) to prove solver numerical accuracy.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "tvashter_sketch_solve",
+        "description": "Save and solve a 2D parametric sketch with geometric constraints (fixed, horizontal, vertical, distance, parallel, perpendicular, equal_length, point_on_circle, B-spline).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "name": {"type": "string"},
+                "points": {"type": "array", "items": {"type": "object"}},
+                "constraints": {"type": "array", "items": {"type": "object"}},
+                "spline": {"type": "boolean", "default": False},
+                "save": {"type": "boolean", "default": True},
+            },
+            "required": ["points"],
+            "additionalProperties": True,
+        },
+    },
+    {
+        "name": "tvashter_feature_tree",
+        "description": "Manage the editable parametric CSG feature tree (list, add, update, delete, rollback) supporting sketch_extrude, revolve, loft, chamfer_box, boolean_cut, boolean_union, boolean_intersect, and fillet.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "add", "update", "delete", "rollback"], "default": "list"},
+                "feature_id": {"type": "string"},
+                "kind": {"type": "string"},
+                "name": {"type": "string"},
+                "params": {"type": "object"},
+                "enabled": {"type": "boolean"},
+                "rollback_index": {"type": ["integer", "null"]},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_undo",
+        "description": "Undo the last workspace edit and rebuild the previous design revision.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_redo",
+        "description": "Redo a previously undone workspace edit and rebuild.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_ecad_drc",
+        "description": "Run pin-level 2-layer PCB autorouting + spatial geometry DRC (trace-to-trace clearance, edge clearance, mounting hole keepout, via annular ring, 90-Ohm USB diff-pair skew).",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_ecad_roundtrip",
+        "description": "Import manual component placement and board outline edits made in KiCad (elec/kicad/main.kicad_pcb) back into elec/block_diagram.yaml and specs/interfaces.yaml.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "tvashter_autonomous_design",
+        "description": "Run a full closed-loop autonomous engineering cycle from a free-form natural language brief: CAD/CSG/B-Rep -> Pin-Level ECAD -> Real CalculiX FEA + 3D FVM Thermal + MuJoCo -> Diagnose failures -> Auto-repair -> Re-verify (respecting Human Locks).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "brief": {"type": "string", "default": ""},
+                "provider": {"type": "string", "default": "auto"},
+                "load_n": {"type": "number"},
+                "power_w": {"type": "number"},
+                "max_iterations": {"type": "integer", "default": 4},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_comments_list",
+        "description": "List threaded 3D design-review comments and overall release sign-off status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "part_id": {"type": "string"},
+                "status": {"type": "string", "enum": ["open", "resolved", "approved"]},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_comment_add",
+        "description": "Create a 3D pinned review comment thread attached to a part and optional [x,y,z] coordinate.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "body": {"type": "string"},
+                "author": {"type": "string", "default": "AI Reviewer"},
+                "part_id": {"type": "string", "default": ""},
+                "point_mm": {"type": "array", "items": {"type": "number"}},
+                "category": {"type": "string", "default": "review"},
+            },
+            "required": ["body"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_printer_send",
+        "description": "Slice current 3D assembly to G-code and upload (optionally starting print) to a registered OctoPrint, Klipper Moonraker, or Bambu LAN printer.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "printer_id": {"type": "string"},
+                "start_print": {"type": "boolean", "default": False},
+                "layer_height_mm": {"type": "number", "default": 0.2},
+            },
+            "required": ["printer_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tvashter_fab_quote",
+        "description": "Package real Gerber/BOM/STEP artifacts and request an instant quote from JLCPCB, PCBWay, or Xometry.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "vendor": {"type": "string", "enum": ["jlcpcb", "xometry", "pcbway"], "default": "jlcpcb"},
+                "process": {"type": "string", "enum": ["pcba", "cnc", "fdm", "sla"], "default": "pcba"},
+                "qty": {"type": "integer", "default": 10},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -594,6 +718,141 @@ class TvashterMCPHandler:
             from .sim import run_all_benchmarks
 
             return run_all_benchmarks()
+
+        if name == "tvashter_sketch_solve":
+            from .engine.sketch import save_sketch, solve_sketch
+
+            sketch_doc = {k: v for k, v in args.items() if k != "save"}
+            if args.get("save", True):
+                sketch_doc = save_sketch(self.project_root, sketch_doc)
+            return solve_sketch(sketch_doc)
+
+        if name == "tvashter_feature_tree":
+            from .engine.feature_tree import (
+                add_tree_feature,
+                delete_tree_feature,
+                load_feature_tree,
+                set_feature_rollback,
+                update_tree_feature,
+            )
+            from .history import ensure_baseline_history, record_history_point
+
+            act = str(args.get("action", "list")).lower()
+            if act == "list":
+                return load_feature_tree(self.project_root)
+            ensure_baseline_history(self.project_root, label="Before MCP feature tree edit")
+            if act == "add":
+                feat = add_tree_feature(
+                    self.project_root,
+                    kind=str(args["kind"]),
+                    name=str(args.get("name", "")),
+                    params=dict(args.get("params") or {}),
+                    enabled=bool(args.get("enabled", True)),
+                )
+                record_history_point(self.project_root, label=f"MCP Add {feat['kind']}")
+            elif act == "update":
+                feat = update_tree_feature(
+                    self.project_root,
+                    str(args["feature_id"]),
+                    params=args.get("params"),
+                    enabled=args.get("enabled"),
+                    name=args.get("name"),
+                )
+                record_history_point(self.project_root, label=f"MCP Update {feat['id']}")
+            elif act == "delete":
+                delete_tree_feature(self.project_root, str(args["feature_id"]))
+                record_history_point(self.project_root, label=f"MCP Delete {args['feature_id']}")
+                feat = {"deleted": args["feature_id"]}
+            elif act == "rollback":
+                feat = set_feature_rollback(self.project_root, args.get("rollback_index"))
+            else:
+                raise ValueError(f"Unsupported feature_tree action: {act}")
+            asm = build_assembly(self.project_root)
+            export_assembly(asm, self.project_root)
+            return {"result": feat, "tree": load_feature_tree(self.project_root), "part_count": len(asm.parts), "total_mass_g": asm.total_mass_g}
+
+        if name == "tvashter_undo":
+            from .history import undo_workspace
+
+            res = undo_workspace(self.project_root)
+            asm = build_assembly(self.project_root)
+            export_assembly(asm, self.project_root)
+            return {**res, "total_mass_g": asm.total_mass_g}
+
+        if name == "tvashter_redo":
+            from .history import redo_workspace
+
+            res = redo_workspace(self.project_root)
+            asm = build_assembly(self.project_root)
+            export_assembly(asm, self.project_root)
+            return {**res, "total_mass_g": asm.total_mass_g}
+
+        if name == "tvashter_ecad_drc":
+            from .ecad import autoroute_project_pcb
+
+            routed = autoroute_project_pcb(self.project_root)
+            return {"drc_passed": routed["drc_passed"], "spatial_drc": routed["spatial_drc"], "diff_pair_spec": routed["diff_pair_spec"], "pad_count": routed["pad_count"]}
+
+        if name == "tvashter_ecad_roundtrip":
+            from .ecad import sync_from_kicad_pcb
+
+            return sync_from_kicad_pcb(self.project_root)
+
+        if name == "tvashter_autonomous_design":
+            from .agents.designer import run_autonomous_design_loop
+
+            return run_autonomous_design_loop(
+                self.project_root,
+                brief=str(args.get("brief", "")),
+                provider=str(args.get("provider", "auto")),
+                load_n=float(args["load_n"]) if args.get("load_n") is not None else None,
+                power_w=float(args["power_w"]) if args.get("power_w") is not None else None,
+                max_iterations=int(args.get("max_iterations", 4)),
+            )
+
+        if name == "tvashter_comments_list":
+            from .comments import get_review_signoff_summary, list_comments
+
+            return {
+                "comments": list_comments(
+                    self.project_root,
+                    part_id=args.get("part_id"),
+                    status=args.get("status"),
+                ),
+                "summary": get_review_signoff_summary(self.project_root),
+            }
+
+        if name == "tvashter_comment_add":
+            from .comments import create_comment
+
+            return create_comment(
+                self.project_root,
+                body=str(args["body"]),
+                author=str(args.get("author", "AI Reviewer")),
+                part_id=str(args.get("part_id", "")),
+                point_mm=args.get("point_mm"),
+                category=str(args.get("category", "review")),
+            )
+
+        if name == "tvashter_printer_send":
+            from .printers import send_project_to_printer
+
+            return send_project_to_printer(
+                self.project_root,
+                str(args["printer_id"]),
+                start_print=bool(args.get("start_print", False)),
+                layer_height_mm=float(args.get("layer_height_mm", 0.2)),
+            )
+
+        if name == "tvashter_fab_quote":
+            from .suppliers import submit_fab_quote
+
+            return submit_fab_quote(
+                self.project_root,
+                vendor=str(args.get("vendor", "jlcpcb")),
+                process=str(args.get("process", "pcba")),
+                qty=int(args.get("qty", 10)),
+            )
 
         raise KeyError(f"Unknown tool: {name}")
 

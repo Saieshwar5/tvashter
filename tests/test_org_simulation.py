@@ -44,9 +44,9 @@ def test_scoped_tokens_revocation_and_http_401_403_enforcement(tmp_path: Path, m
 
     assert verify_token(t_ro["token"])["scope"] == "read_only"
     assert len(list_tokens()) == 3
-    # Plaintext secrets never persisted
-    raw_file = (tmp_path / "home" / "tokens.json").read_text(encoding="utf-8")
-    assert t_adm["token"] not in raw_file
+    # Plaintext secrets never persisted in SQLite auth.db
+    raw_bytes = (tmp_path / "home" / "auth.db").read_bytes()
+    assert t_adm["token"].encode("utf-8") not in raw_bytes
 
     app = create_app(proj)
     port = _free_port()

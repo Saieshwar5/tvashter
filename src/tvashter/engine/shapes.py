@@ -31,8 +31,8 @@ def triangulate_part(
     segments: int = 24,
 ) -> list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]]:
     """Return list of ``(normal, v0, v1, v2)`` millimeter triangles for any Box3D shape."""
-    # 1. Imported external STL/OBJ triangle soup
-    if part.shape == "imported_mesh" and part.mesh_triangles:
+    # 1. Imported external STL/OBJ or real CSG boolean triangle mesh
+    if part.shape in ("imported_mesh", "csg_mesh") and part.mesh_triangles:
         tris = []
         for tri in part.mesh_triangles:
             if len(tri) == 3:

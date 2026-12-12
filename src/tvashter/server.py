@@ -6,11 +6,12 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import __version__
@@ -122,6 +123,8 @@ class AppearanceUpdateRequest(BaseModel):
     theme: str | None = None
     chat_side: str | None = None
     units: str | None = None
+    ui_mode: str | None = None
+    onboarding_completed: bool | None = None
 
 
 class PartMaterialRequest(BaseModel):
@@ -174,7 +177,10 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
     initial_root = project_root.resolve()
     state: dict[str, Path] = {"active_root": initial_root, "projects_base": initial_root.parent}
     web_html = Path(__file__).resolve().parent / "web" / "index.html"
+    from .collab import CollabHub
+
     hub = _EventHub()
+    collab_hub = CollabHub()
 
     # Ensure initial project is in the Studio registry
     if (initial_root / "tvashter.yaml").exists():
@@ -205,6 +211,71 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             await watcher.stop()
 
     app = FastAPI(title="Tvashter Studio Daemon", version=__version__, lifespan=_lifespan)
+    started_at = time.monotonic()
+    metrics_state: dict[str, int] = {
+        "http_requests_total": 0,
+        "http_errors_total": 0,
+        "mcp_requests_total": 0,
+    }
+
+    @app.middleware("http")
+    async def _metrics_middleware(request: Request, call_next):
+        metrics_state["http_requests_total"] += 1
+        if request.url.path == "/mcp":
+            metrics_state["mcp_requests_total"] += 1
+        response = await call_next(request)
+        if response.status_code >= 400:
+            metrics_state["http_errors_total"] += 1
+        return response
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, Any]:
+        from .sim.native_solvers import _detect_solvers
+
+        solvers = _detect_solvers()
+        return {
+            "status": "ok",
+            "version": __version__,
+            "uptime_seconds": round(time.monotonic() - started_at, 2),
+            "active_project": _root().name,
+            "ws_event_clients": len(hub._clients),
+            "collab_peers": collab_hub.active_connection_count(),
+            "native_solvers": {k: bool(v) for k, v in solvers.items()},
+        }
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    def prometheus_metrics() -> PlainTextResponse:
+        from .comments import get_review_signoff_summary
+
+        uptime = round(time.monotonic() - started_at, 2)
+        signoff = get_review_signoff_summary(_root())
+        lines = [
+            "# HELP tvashter_uptime_seconds Process uptime in seconds.",
+            "# TYPE tvashter_uptime_seconds gauge",
+            f"tvashter_uptime_seconds {uptime}",
+            "# HELP tvashter_http_requests_total Total HTTP requests handled.",
+            "# TYPE tvashter_http_requests_total counter",
+            f"tvashter_http_requests_total {metrics_state['http_requests_total']}",
+            "# HELP tvashter_http_errors_total Total HTTP 4xx/5xx responses.",
+            "# TYPE tvashter_http_errors_total counter",
+            f"tvashter_http_errors_total {metrics_state['http_errors_total']}",
+            "# HELP tvashter_mcp_requests_total Total /mcp JSON-RPC requests.",
+            "# TYPE tvashter_mcp_requests_total counter",
+            f"tvashter_mcp_requests_total {metrics_state['mcp_requests_total']}",
+            "# HELP tvashter_active_collab_peers Active real-time collaboration WebSocket peers.",
+            "# TYPE tvashter_active_collab_peers gauge",
+            f"tvashter_active_collab_peers {collab_hub.active_connection_count()}",
+            "# HELP tvashter_active_ws_events Active Studio event WebSocket clients.",
+            "# TYPE tvashter_active_ws_events gauge",
+            f"tvashter_active_ws_events {len(hub._clients)}",
+            "# HELP tvashter_open_review_comments Open 3D design-review comment threads.",
+            "# TYPE tvashter_open_review_comments gauge",
+            f"tvashter_open_review_comments {signoff['open_count']}",
+            "# HELP tvashter_registered_projects Registered projects in Studio Home.",
+            "# TYPE tvashter_registered_projects gauge",
+            f"tvashter_registered_projects {len(list_registered_projects())}",
+        ]
+        return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     def _full_snapshot(do_render: bool = True) -> dict[str, Any]:
         root = _root()
@@ -225,7 +296,12 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             else []
         )
 
+        from .comments import get_review_signoff_summary, list_comments
         from .engine.emboss import list_emboss_features
+        from .engine.feature_tree import load_feature_tree
+        from .engine.sketch import list_sketches
+        from .history import get_history_status
+        from .printers import _redact_printer, list_printers
 
         return {
             "version": __version__,
@@ -241,6 +317,16 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             "pins": list_pins(root, include_resolved=False),
             "chat": load_chat(root),
             "snapshots": list_snapshots(root),
+            "history": get_history_status(root),
+            "feature_tree": load_feature_tree(root),
+            "sketches": list_sketches(root),
+            "comments": list_comments(root),
+            "review_signoff": get_review_signoff_summary(root),
+            "collab": {
+                "revision": collab_hub.get_revision(root),
+                "peers": collab_hub.list_peers(root),
+            },
+            "printers": [_redact_printer(p) for p in list_printers()],
             "projects": list_registered_projects(),
             "providers": list_providers(project_root=root),
             "appearance": load_studio_config()["appearance"],
@@ -259,6 +345,10 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
     @app.get("/", response_class=HTMLResponse)
     def serve_ui() -> HTMLResponse:
         return HTMLResponse(web_html.read_text(encoding="utf-8"))
+
+    @app.get("/favicon.ico")
+    def serve_favicon() -> PlainTextResponse:
+        return PlainTextResponse("", status_code=204)
 
     @app.get("/static/tvashter-webgl.js")
     def serve_webgl_vendor() -> FileResponse:
@@ -437,12 +527,17 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
     # ---------------- Parameters, Locks & Material Swatches ----------------
     @app.post("/api/params")
     def api_update_params(req: ParamUpdateRequest) -> dict[str, Any]:
+        from .history import ensure_baseline_history, record_history_point
+
+        root = _root()
+        ensure_baseline_history(root, label="Before parameter edit")
         try:
-            update_params(_root(), req.updates, actor=req.actor)
+            update_params(root, req.updates, actor=req.actor)
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except (KeyError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        record_history_point(root, label="Params: " + ", ".join(sorted(req.updates.keys()))[:48])
         snap = _full_snapshot(do_render=True)
         hub.notify("params_updated", {"updates": req.updates})
         return snap
@@ -663,6 +758,10 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
             updates["chat_side"] = req.chat_side
         if req.units is not None:
             updates["units_display"] = req.units
+        if req.ui_mode is not None:
+            updates["ui_mode"] = req.ui_mode
+        if req.onboarding_completed is not None:
+            updates["onboarding_completed"] = req.onboarding_completed
         return update_appearance(updates)
 
     @app.post("/api/sync-agents")
@@ -968,10 +1067,20 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
     def api_org_create_token(payload: dict[str, Any]) -> dict[str, Any]:
         from .org import create_token
 
+        raw_allowed = payload.get("allowed_projects")
+        if isinstance(raw_allowed, str):
+            allowed_list = [p.strip() for p in raw_allowed.split(",") if p.strip()]
+        elif isinstance(raw_allowed, list):
+            allowed_list = [str(p).strip() for p in raw_allowed if str(p).strip()]
+        else:
+            allowed_list = []
+
         try:
             return create_token(
                 name=str(payload.get("name", "Org Agent")),
                 scope=str(payload.get("scope", "read_only")),
+                tenant_id=str(payload.get("tenant_id", "default")),
+                allowed_projects=allowed_list,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1131,6 +1240,380 @@ def create_app(project_root: Path, *, mcp_rate_limit: int | None = None) -> Fast
         dest = tmp_dir / Path(file.filename or "clip.wav").name
         dest.write_bytes(await file.read())
         return transcribe_audio_file(dest)
+
+    # ---------------- v1.7 Undo/Redo History, Parametric Feature Tree & 2D Sketches ----------------
+    @app.get("/api/history")
+    def api_history_status() -> dict[str, Any]:
+        from .history import get_history_status
+
+        return get_history_status(_root())
+
+    @app.post("/api/history/undo")
+    def api_history_undo() -> dict[str, Any]:
+        from .history import undo_workspace
+
+        try:
+            res = undo_workspace(_root())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        snap = _full_snapshot(do_render=True)
+        hub.notify("history_undo", {"restored": res["restored"]["id"]})
+        return {"restored": res["restored"], "state": snap}
+
+    @app.post("/api/history/redo")
+    def api_history_redo() -> dict[str, Any]:
+        from .history import redo_workspace
+
+        try:
+            res = redo_workspace(_root())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        snap = _full_snapshot(do_render=True)
+        hub.notify("history_redo", {"restored": res["restored"]["id"]})
+        return {"restored": res["restored"], "state": snap}
+
+    @app.get("/api/features")
+    def api_list_features() -> dict[str, Any]:
+        from .engine.feature_tree import load_feature_tree
+
+        return load_feature_tree(_root())
+
+    @app.post("/api/features")
+    def api_add_feature(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.feature_tree import add_tree_feature
+        from .history import ensure_baseline_history, record_history_point
+
+        root = _root()
+        ensure_baseline_history(root, label="Before feature")
+        try:
+            feat = add_tree_feature(
+                root,
+                kind=str(payload["kind"]),
+                name=str(payload.get("name", "")),
+                params=dict(payload.get("params") or {}),
+                enabled=bool(payload.get("enabled", True)),
+            )
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        record_history_point(root, label=f"Add {feat['kind']}: {feat['name']}")
+        snap = _full_snapshot(do_render=True)
+        hub.notify("feature_added", {"feature_id": feat["id"]})
+        return {"feature": feat, "state": snap}
+
+    @app.put("/api/features/{feature_id}")
+    def api_update_feature(feature_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.feature_tree import update_tree_feature
+        from .history import ensure_baseline_history, record_history_point
+
+        root = _root()
+        ensure_baseline_history(root, label="Before feature update")
+        try:
+            feat = update_tree_feature(
+                root,
+                feature_id,
+                params=payload.get("params"),
+                enabled=payload.get("enabled"),
+                name=payload.get("name"),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        record_history_point(root, label=f"Update feature {feature_id}")
+        snap = _full_snapshot(do_render=True)
+        hub.notify("feature_updated", {"feature_id": feature_id})
+        return {"feature": feat, "state": snap}
+
+    @app.delete("/api/features/{feature_id}")
+    def api_delete_feature(feature_id: str) -> dict[str, Any]:
+        from .engine.feature_tree import delete_tree_feature
+        from .history import ensure_baseline_history, record_history_point
+
+        root = _root()
+        ensure_baseline_history(root, label="Before feature delete")
+        if not delete_tree_feature(root, feature_id):
+            raise HTTPException(status_code=404, detail=f"Feature {feature_id!r} not found")
+        record_history_point(root, label=f"Delete feature {feature_id}")
+        snap = _full_snapshot(do_render=True)
+        hub.notify("feature_deleted", {"feature_id": feature_id})
+        return {"deleted": True, "feature_id": feature_id, "state": snap}
+
+    @app.post("/api/features/rollback")
+    def api_rollback_features(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.feature_tree import set_feature_rollback
+
+        tree = set_feature_rollback(_root(), payload.get("rollback_index"))
+        snap = _full_snapshot(do_render=True)
+        hub.notify("feature_rollback", {"rollback_index": tree["rollback_index"]})
+        return {"feature_tree": tree, "state": snap}
+
+    @app.get("/api/sketches")
+    def api_list_sketches() -> dict[str, Any]:
+        from .engine.sketch import list_sketches
+
+        return {"sketches": list_sketches(_root())}
+
+    @app.post("/api/sketches")
+    def api_save_sketch(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.sketch import save_sketch, solve_sketch
+        from .history import ensure_baseline_history, record_history_point
+
+        root = _root()
+        ensure_baseline_history(root, label="Before sketch edit")
+        saved = save_sketch(root, payload)
+        solved = solve_sketch(saved)
+        record_history_point(root, label=f"Sketch {saved['id']}")
+        return {"sketch": saved, "solved": solved}
+
+    @app.post("/api/sketches/solve")
+    def api_solve_sketch(payload: dict[str, Any]) -> dict[str, Any]:
+        from .engine.sketch import solve_sketch
+
+        return solve_sketch(payload)
+
+    @app.get("/api/parts/{part_id}/mesh-info")
+    def api_part_mesh_info(part_id: str) -> dict[str, Any]:
+        from .engine.csg_kernel import inspect_mesh_watertight
+
+        asm = build_assembly(_root())
+        part = asm.get_part(part_id)
+        if part is None:
+            raise HTTPException(status_code=404, detail=f"Part {part_id!r} not found")
+        return {"part_id": part_id, "shape": part.shape, **inspect_mesh_watertight(part)}
+
+    # ---------------- v1.8 Pin-Level ECAD Spatial DRC, Impedance & KiCad Round-Trip ----------------
+    @app.get("/api/ecad/drc")
+    def api_ecad_drc() -> dict[str, Any]:
+        from .ecad import autoroute_project_pcb
+
+        routed = autoroute_project_pcb(_root())
+        return {"drc_passed": routed["drc_passed"], "spatial_drc": routed["spatial_drc"], "diff_pair_spec": routed["diff_pair_spec"], "pad_count": routed["pad_count"]}
+
+    @app.get("/api/ecad/impedance")
+    def api_ecad_impedance(target_diff_ohm: float = 90.0, dielectric_h_mm: float = 0.20, spacing_mm: float = 0.15, er: float = 4.4) -> dict[str, Any]:
+        from .ecad import solve_diff_pair_geometry
+
+        return solve_diff_pair_geometry(target_diff_ohm=target_diff_ohm, dielectric_h_mm=dielectric_h_mm, spacing_mm=spacing_mm, er=er)
+
+    @app.post("/api/ecad/roundtrip")
+    def api_ecad_roundtrip() -> dict[str, Any]:
+        from .ecad import sync_from_kicad_pcb
+
+        try:
+            res = sync_from_kicad_pcb(_root())
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        snap = _full_snapshot(do_render=True)
+        hub.notify("ecad_roundtrip_synced", {"moved": len(res["moved_components"]), "board_changed": res["board_size_changed"]})
+        return {"sync": res, "state": snap}
+
+    # ---------------- v1.9 Autonomous AI Design-Simulate-Repair Loop ----------------
+    @app.post("/api/agents/plan")
+    def api_agent_plan(payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.designer import plan_with_frontier_provider
+
+        return plan_with_frontier_provider(
+            _root(),
+            str(payload.get("brief", "")),
+            provider=str(payload.get("provider", "auto")),
+        )
+
+    @app.post("/api/agents/design-loop")
+    def api_agent_design_loop(payload: dict[str, Any]) -> dict[str, Any]:
+        from .agents.designer import run_autonomous_design_loop
+
+        res = run_autonomous_design_loop(
+            _root(),
+            brief=str(payload.get("brief", "")),
+            provider=str(payload.get("provider", "auto")),
+            load_n=float(payload["load_n"]) if payload.get("load_n") is not None else None,
+            power_w=float(payload["power_w"]) if payload.get("power_w") is not None else None,
+            airflow_m_s=float(payload.get("airflow_m_s", 0.15)),
+            payload_g=float(payload["payload_g"]) if payload.get("payload_g") is not None else None,
+            max_iterations=int(payload.get("max_iterations", 4)),
+            apply_brief=bool(payload.get("apply_brief", True)),
+        )
+        snap = _full_snapshot(do_render=True)
+        hub.notify("autonomous_design_completed", {"passed": res["all_gates_passed"], "iterations": res["iterations_run"]})
+        return {"result": res, "state": snap}
+
+    # ---------------- v1.9.5 Real-Time Collab, 3D Review Comments, Direct 3D Printers & Live Fab Quotes ----------------
+    @app.websocket("/ws/collab")
+    async def ws_collab(websocket: WebSocket, user: str = "Engineer") -> None:
+        root = _root()
+        peer = await collab_hub.join(root, websocket, user_name=user)
+        try:
+            while True:
+                raw = await websocket.receive_text()
+                try:
+                    payload = json.loads(raw)
+                except json.JSONDecodeError:
+                    payload = {"type": "ping"}
+                if isinstance(payload, dict):
+                    await collab_hub.handle_message(root, peer, payload)
+        except WebSocketDisconnect:
+            await collab_hub.leave(root, peer.client_id)
+
+    @app.get("/api/collab/presence")
+    def api_collab_presence() -> dict[str, Any]:
+        root = _root()
+        return {
+            "project_root": str(root),
+            "revision": collab_hub.get_revision(root),
+            "peers": collab_hub.list_peers(root),
+        }
+
+    @app.post("/api/collab/check-rev")
+    def api_collab_check_rev(payload: dict[str, Any]) -> dict[str, Any]:
+        expected = payload.get("expected_rev")
+        res = collab_hub.check_optimistic_lock(_root(), int(expected) if expected is not None else None)
+        if not res["ok"]:
+            raise HTTPException(status_code=409, detail=res)
+        if payload.get("bump", False):
+            res["current_rev"] = collab_hub.bump_revision(_root())
+        return res
+
+    @app.get("/api/comments")
+    def api_list_comments(part_id: str | None = None, status: str | None = None) -> dict[str, Any]:
+        from .comments import get_review_signoff_summary, list_comments
+
+        root = _root()
+        return {
+            "comments": list_comments(root, part_id=part_id, status=status),
+            "summary": get_review_signoff_summary(root),
+        }
+
+    @app.get("/api/comments/summary")
+    def api_comments_summary() -> dict[str, Any]:
+        from .comments import get_review_signoff_summary
+
+        return get_review_signoff_summary(_root())
+
+    @app.post("/api/comments")
+    def api_create_comment(payload: dict[str, Any]) -> dict[str, Any]:
+        from .comments import create_comment, get_review_signoff_summary
+
+        root = _root()
+        try:
+            item = create_comment(
+                root,
+                body=str(payload.get("body", "")),
+                author=str(payload.get("author", "Engineer")),
+                part_id=str(payload.get("part_id", "")),
+                point_mm=payload.get("point_mm"),
+                category=str(payload.get("category", "review")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        hub.notify("comment_created", {"comment_id": item["id"], "part_id": item["part_id"]})
+        return {"comment": item, "summary": get_review_signoff_summary(root)}
+
+    @app.post("/api/comments/{comment_id}/reply")
+    def api_reply_comment(comment_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        from .comments import add_comment_reply
+
+        try:
+            item = add_comment_reply(
+                _root(),
+                comment_id,
+                body=str(payload.get("body", "")),
+                author=str(payload.get("author", "Engineer")),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        hub.notify("comment_replied", {"comment_id": comment_id})
+        return {"comment": item}
+
+    @app.post("/api/comments/{comment_id}/status")
+    def api_comment_status(comment_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        from .comments import get_review_signoff_summary, update_comment_status
+
+        root = _root()
+        try:
+            item = update_comment_status(
+                root,
+                comment_id,
+                status=str(payload.get("status", "resolved")),
+                actor=str(payload.get("actor", "Lead Engineer")),
+                note=str(payload.get("note", "")),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        hub.notify("comment_status_updated", {"comment_id": comment_id, "status": item["status"]})
+        return {"comment": item, "summary": get_review_signoff_summary(root)}
+
+    @app.get("/api/printers")
+    def api_list_printers() -> dict[str, Any]:
+        from .printers import _redact_printer, list_printers
+
+        return {"printers": [_redact_printer(p) for p in list_printers()]}
+
+    @app.post("/api/printers")
+    def api_register_printer(payload: dict[str, Any]) -> dict[str, Any]:
+        from .printers import register_printer
+
+        try:
+            prn = register_printer(
+                name=str(payload.get("name", "Workshop Printer")),
+                kind=str(payload.get("kind", "octoprint")),
+                base_url=str(payload.get("base_url", "")),
+                api_key=str(payload.get("api_key", "")),
+                bed_mm=payload.get("bed_mm"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"printer": prn}
+
+    @app.delete("/api/printers/{printer_id}")
+    def api_delete_printer(printer_id: str) -> dict[str, Any]:
+        from .printers import delete_printer
+
+        if not delete_printer(printer_id):
+            raise HTTPException(status_code=404, detail=f"Printer {printer_id!r} not found")
+        return {"deleted": True, "printer_id": printer_id}
+
+    @app.get("/api/printers/{printer_id}/status")
+    def api_printer_status(printer_id: str) -> dict[str, Any]:
+        from .printers import query_printer_status
+
+        try:
+            return query_printer_status(printer_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/printers/{printer_id}/print")
+    def api_printer_send(printer_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .printers import send_project_to_printer
+
+        body = payload or {}
+        try:
+            return send_project_to_printer(
+                _root(),
+                printer_id,
+                start_print=bool(body.get("start_print", False)),
+                layer_height_mm=float(body.get("layer_height_mm", 0.2)),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/suppliers/fab-quote")
+    def api_suppliers_fab_quote(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from .suppliers import submit_fab_quote
+
+        body = payload or {}
+        try:
+            return submit_fab_quote(
+                _root(),
+                vendor=str(body.get("vendor", "jlcpcb")),
+                process=str(body.get("process", "pcba")),
+                qty=int(body.get("qty", 10)),
+                endpoint_url=body.get("endpoint_url"),
+                api_key=body.get("api_key"),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     from .org import mount_http_mcp
 

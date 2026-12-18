@@ -356,7 +356,23 @@
     .voice-recording { background: rgba(239, 68, 68, 0.2) !important; border-color: #ef4444 !important; color: #fca5a5 !important; }
     .comment-card { background: var(--bg-panel); border: 1px solid var(--border-soft); border-radius: 8px; padding: 7px 8px; font-size: 11.5px; display: flex; flex-direction: column; gap: 4px; }
     .onboarding-step { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+    /* Neev Embed Mode (?embed=neev): hide redundant sidebar & chat so 100% viewport is 3D + tabs + visual guidance tools */
+    .neev-embed .projects-rail,
+    .neev-embed .chat-panel,
+    .neev-embed #toggleRailBtn { display: none !important; }
+    .neev-embed .studio-main,
+    .neev-embed .stage-panel { width: 100%; flex: 1 1 100%; }
+    .neev-embed .topbar { gap: 6px; padding: 6px 10px; overflow-x: auto; flex-wrap: nowrap; }
+    .neev-embed .topbar .brand-group,
+    .neev-embed .topbar .center-pills { flex-shrink: 0; flex-wrap: nowrap; }
+    .neev-embed .topbar .pill { white-space: nowrap; padding: 4px 9px; font-size: 11.5px; }
+    .neev-embed .viewcube { top: 68px !important; }
   </style>
+  <script>
+    if (new URLSearchParams(window.location.search).get("embed") === "neev") {
+      document.documentElement.classList.add("neev-embed");
+    }
+  </script>
 </head>
 <body>
 <div class="app">
@@ -949,6 +965,13 @@
     return Number(mm).toFixed(1) + " mm";
   }
 
+  function broadcastToParent(type, payload) {
+    if (!window.parent || window.parent === window) return;
+    try {
+      window.parent.postMessage({ source: "tvashter", type, payload }, "*");
+    } catch (_) {}
+  }
+
   async function api(url, opts = {}) {
     const res = await fetch(url, {
       headers: opts.body instanceof FormData ? {} : { "Content-Type": "application/json" },
@@ -958,7 +981,31 @@
       const err = await res.json().catch(() => ({ detail: res.statusText }));
       throw new Error(err.detail || res.statusText);
     }
-    return res.json();
+    const data = await res.json();
+    const method = String(opts.method || "GET").toUpperCase();
+    if (method === "POST") {
+      if ((url === "/api/pins" || url === "/api/pins/sketch") && data && data.pin) {
+        broadcastToParent("pin_created", {
+          pin: data.pin,
+          project_name: (S.data && S.data.project_name) || "",
+          project_root: (S.data && S.data.project_root) || "",
+        });
+      } else if (url === "/api/params/lock" || url === "/api/locks/tradeoff") {
+        let reqBody = {};
+        try {
+          if (typeof opts.body === "string") reqBody = JSON.parse(opts.body);
+        } catch (_) {}
+        broadcastToParent("lock_changed", {
+          key: reqBody.key || null,
+          locked: typeof reqBody.locked === "boolean" ? reqBody.locked : null,
+          choice_id: reqBody.choice_id || null,
+          locked_keys: reqBody.locked_keys || null,
+          project_name: (data && data.project_name) || (S.data && S.data.project_name) || "",
+          parameters: (data && (data.parameters || (data.state && data.state.parameters))) || null,
+        });
+      }
+    }
+    return data;
   }
 
   function applyAppearance(ap) {
